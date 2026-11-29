@@ -1,0 +1,211 @@
+/*
+ * core0: SBC8080 bus responder (ROM 32KB in slot 0, RAM 64KB in slot 3,
+ * TMS9918A at I/O $98/$99).
+ *
+ * Runs from RAM with interrupts disabled and polls SIO GPIO_IN. The slot
+ * decoding and the read/write/IO distinction are done outside by a 74HC32
+ * and a 74HC148, which present a 3-bit access code on GPIO24-26, so a single
+ * GPIO read gives data, address and access type together.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include "pico/stdlib.h"
+#include "hardware/gpio.h"
+#include "hardware/structs/sio.h"
+#include "hardware/sync.h"
+
+#include "config.h"
+#include "shared.h"
+
+uint8_t g_ram[65536];
+
+volatile uint32_t g_log[LOG_SIZE];
+volatile uint32_t g_log_head;
+volatile uint32_t g_log_tail;
+
+// ---------------------------------------------------------------------------
+// INT pin (shared by both cores)
+// ---------------------------------------------------------------------------
+static spin_lock_t *int_lock;
+
+void int_init(void) {
+    int_lock = spin_lock_init(spin_lock_claim_unused(true));
+}
+
+void __not_in_flash_func(int_update)(void) {
+    uint32_t save = spin_lock_blocking(int_lock);
+    bool on = g_state.vdp_en &&
+              (vrEmuTms9918StatusPeek(g_vdp) & 0x80) &&
+              (vrEmuTms9918RegValue(g_vdp, TMS_REG_1) & 0x20);
+    if (on ^ KZ80_INT_ACTIVE_LOW)
+        sio_hw->gpio_set = 1u << PIN_INT;
+    else
+        sio_hw->gpio_clr = 1u << PIN_INT;
+    spin_unlock(int_lock, save);
+}
+
+// ---------------------------------------------------------------------------
+// GPIO setup
+// ---------------------------------------------------------------------------
+void bus_init_pins(void) {
+    for (uint pin = 0; pin < NUM_BUS_PINS; ++pin) {
+        gpio_init(pin);                 // SIO, input, pad isolation cleared
+        // RP2350-E9: no internal pull-downs on inputs. The bus always
+        // drives these lines, so no pulls are needed at all.
+        gpio_disable_pulls(pin);
+        gpio_set_input_hysteresis_enabled(pin, true);
+    }
+    for (uint pin = PIN_D0; pin < PIN_D0 + 8; ++pin) {
+        gpio_set_drive_strength(pin, GPIO_DRIVE_STRENGTH_8MA);
+        gpio_set_slew_rate(pin, GPIO_SLEW_RATE_FAST);
+    }
+    // INT: output, inactive
+    gpio_init(PIN_INT);
+    gpio_disable_pulls(PIN_INT);
+    gpio_put(PIN_INT, KZ80_INT_ACTIVE_LOW ? 1 : 0);
+    gpio_set_dir(PIN_INT, GPIO_OUT);
+}
+
+// ---------------------------------------------------------------------------
+// Bus loop
+// ---------------------------------------------------------------------------
+static inline uint32_t gpio_in(void) {
+    return sio_hw->gpio_in;
+}
+
+// Wait until the access code has been "idle" for two consecutive samples
+// (filters 74HC148 output glitches while the strobe rises).
+static inline void wait_idle(void) {
+    for (;;) {
+        if (EV_FIELD(gpio_in()) == EV_IDLE && EV_FIELD(gpio_in()) == EV_IDLE)
+            return;
+    }
+}
+
+// Like wait_idle(), but returns the last sample taken while the access was
+// still active, so a passive read logs the data that was really on the bus.
+static inline uint32_t wait_idle_last(uint32_t g) {
+    for (;;) {
+        uint32_t s = gpio_in();
+        if (EV_FIELD(s) == EV_IDLE && EV_FIELD(gpio_in()) == EV_IDLE)
+            return g;
+        if (EV_FIELD(s) != EV_IDLE)
+            g = s;
+    }
+}
+
+static inline void log_event(uint32_t ev, uint32_t addr, uint32_t data) {
+    uint32_t mode = g_state.log_mode;
+    if (mode == LOG_OFF)
+        return;
+    if (mode == LOG_IO && ev != EV_IOR && ev != EV_IOW)
+        return;
+    uint32_t head = g_log_head;
+    uint32_t next = (head + 1) & (LOG_SIZE - 1);
+    if (next == g_log_tail) {
+        g_state.log_drop++;
+        return;
+    }
+    g_log[head] = (ev << 24) | (addr << 8) | (data & 0xff);
+    __dmb();
+    g_log_head = next;
+}
+
+void __not_in_flash_func(bus_run)(void) {
+    const uint8_t *rom = msx_rom;
+    const uint32_t rom_mask = 0x7fff;
+    uint8_t *ram = g_ram;
+    VrEmuTms9918 *vdp = g_vdp;
+
+    // core0 does nothing but this loop from now on.
+    (void)save_and_disable_interrupts();
+
+    for (;;) {
+        uint32_t g = gpio_in();
+        uint32_t ev = EV_FIELD(g);
+        if (ev == EV_IDLE)
+            continue;
+        // Confirm the code with a second sample (encoder glitch filter).
+        // The address and data used below come from this second sample.
+        g = gpio_in();
+        if (EV_FIELD(g) != ev)
+            continue;
+
+        uint32_t addr = ADDR_FIELD(g);
+        uint32_t d;
+
+        switch (ev) {
+        case EV_ROMRD:
+            if (!g_state.rom_en)
+                goto passive;
+            d = rom[addr & rom_mask];
+            goto drive;
+
+        case EV_RAMRD:
+            if (!g_state.ram_en)
+                goto passive;
+            d = ram[addr];
+            goto drive;
+
+        case EV_IOR:
+            if (!g_state.vdp_en || !VDP_PORT_MATCH(addr & 0xff))
+                goto passive;
+            if (addr & 1) {
+                d = vrEmuTms9918ReadStatus(vdp);
+                int_update();           // reading status releases INT
+            } else {
+                d = vrEmuTms9918ReadData(vdp);
+            }
+            goto drive;
+
+        case EV_RAMWR:
+            d = g & DATA_MASK;
+            if (g_state.ram_en)
+                ram[addr] = (uint8_t)d;
+            goto passive_logged;
+
+        case EV_IOW:
+            d = g & DATA_MASK;
+            if (g_state.vdp_en && VDP_PORT_MATCH(addr & 0xff)) {
+                if (addr & 1) {
+                    vrEmuTms9918WriteAddr(vdp, (uint8_t)d);
+                    int_update();       // R1 IE may have changed
+                } else {
+                    vrEmuTms9918WriteData(vdp, (uint8_t)d);
+                }
+            }
+            goto passive_logged;
+
+        default:
+            g_state.glitch++;
+            wait_idle();
+            continue;
+        }
+
+    drive:
+        // Put the byte on D0-D7 and enable the outputs. The bus is only
+        // driven while MEMR#/IOR# is low for an access that is ours.
+        sio_hw->gpio_clr = (~d) & DATA_MASK;
+        sio_hw->gpio_set = d & DATA_MASK;
+        sio_hw->gpio_oe_set = DATA_MASK;
+        wait_idle();
+        sio_hw->gpio_oe_clr = DATA_MASK;
+        g_state.count[ev]++;
+        log_event(ev, addr, d);
+        continue;
+
+    passive:
+        // Someone else's access (cartridge, PPI, PSG, original boards...):
+        // just watch it go by. For the log, take the data seen last before
+        // the strobe ended (valid for reads as well).
+        d = wait_idle_last(g) & DATA_MASK;
+        g_state.count[ev]++;
+        log_event(ev, addr, d);
+        continue;
+
+    passive_logged:
+        wait_idle();
+        g_state.count[ev]++;
+        log_event(ev, addr, d);
+    }
+}

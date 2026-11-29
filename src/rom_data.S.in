@@ -1,0 +1,8 @@
+/* Generated from src/rom_data.S.in by CMake (KZ80_ROM_FILE). */
+    .section .rodata.msx_rom, "a"
+    .balign 4
+    .global msx_rom
+msx_rom:
+    @KZ80_ROM_INCBIN@
+    .global msx_rom_end
+msx_rom_end:

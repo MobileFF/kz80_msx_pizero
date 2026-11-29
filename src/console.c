@@ -1,0 +1,235 @@
+/*
+ * USB CDC console on core1. Never blocks: it only runs while core1 waits
+ * for a free scanline buffer, and output that does not fit is dropped.
+ *
+ * Commands (single key):
+ *   h / ?  help
+ *   s      status (switches, access counters, VDP registers, frames)
+ *   g      GPIO snapshot (raw, D, A, access code)
+ *   l      cycle bus log: off -> I/O only -> all accesses -> off
+ *   v      toggle VDP (I/O $98-$9F, INT, picture)
+ *   R / r  ROM on / off   (remove the 28C256 first!)
+ *   A / a  RAM on / off   (remove KZ80-MSXMEM first!)
+ *   x      reset VDP
+ *   c      clear counters
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+#include "pico/stdlib.h"
+#include "hardware/structs/sio.h"
+#include "tusb.h"
+
+#include "config.h"
+#include "shared.h"
+
+static bool was_connected;
+
+void console_init(void) {
+    tud_init(0);
+}
+
+// Write only if the whole string fits in the CDC FIFO.
+static bool con_puts(const char *s) {
+    uint32_t n = strlen(s);
+    if (!tud_cdc_connected() || tud_cdc_write_available() < n)
+        return false;
+    tud_cdc_write(s, n);
+    return true;
+}
+
+static bool con_printf(const char *fmt, ...) {
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    return con_puts(buf);
+}
+
+static const char *ev_name(uint32_t ev) {
+    switch (ev) {
+    case EV_RAMWR: return "RAMWR";
+    case EV_IOW:   return "IOW  ";
+    case EV_RAMRD: return "RAMRD";
+    case EV_ROMRD: return "ROMRD";
+    case EV_IOR:   return "IOR  ";
+    case EV_IDLE:  return "idle ";
+    default:       return "???  ";
+    }
+}
+
+// Long reports are printed one line per poll so we never hold core1.
+enum { REP_NONE, REP_HELP, REP_STATUS, REP_GPIO };
+static int report, report_line;
+
+static const char *const help_text[] = {
+    "\r\nKZ80 MSX VDP+memory (RP2350-PiZero), stage " ,
+    "  h/?: help   s: status   g: GPIO snapshot   c: clear counters\r\n",
+    "  l: bus log off -> I/O -> all     x: reset VDP\r\n",
+    "  v: toggle VDP   R/r: ROM on/off   A/a: RAM on/off\r\n",
+    "  (remove the original chip/board before enabling ROM/RAM/VDP!)\r\n",
+};
+
+static bool report_step(void) {
+    char buf[160];
+    switch (report) {
+    case REP_HELP:
+        if (report_line == 0)
+            snprintf(buf, sizeof buf, "%s%d\r\n", help_text[0], KZ80_STAGE);
+        else
+            snprintf(buf, sizeof buf, "%s", help_text[report_line]);
+        if (!con_puts(buf))
+            return false;
+        if (++report_line == (int)(sizeof help_text / sizeof help_text[0]))
+            report = REP_NONE;
+        return true;
+
+    case REP_STATUS:
+        switch (report_line) {
+        case 0:
+            snprintf(buf, sizeof buf,
+                     "\r\nVDP:%s ROM:%s(%luB) RAM:%s log:%d frames:%lu\r\n",
+                     g_state.vdp_en ? "on" : "off",
+                     g_state.rom_en ? "on" : "off", (unsigned long)rom_size(),
+                     g_state.ram_en ? "on" : "off", g_state.log_mode,
+                     (unsigned long)g_state.frames);
+            break;
+        case 1:
+            snprintf(buf, sizeof buf,
+                     "ROMRD:%lu RAMRD:%lu RAMWR:%lu IOR:%lu IOW:%lu glitch:%lu drop:%lu\r\n",
+                     (unsigned long)g_state.count[EV_ROMRD],
+                     (unsigned long)g_state.count[EV_RAMRD],
+                     (unsigned long)g_state.count[EV_RAMWR],
+                     (unsigned long)g_state.count[EV_IOR],
+                     (unsigned long)g_state.count[EV_IOW],
+                     (unsigned long)g_state.glitch,
+                     (unsigned long)g_state.log_drop);
+            break;
+        default: {
+            char *p = buf;
+            p += sprintf(p, "VDP R0-R7:");
+            for (int i = 0; i < 8; ++i)
+                p += sprintf(p, " %02X", vrEmuTms9918RegValue(g_vdp, (vrEmuTms9918Register)i));
+            sprintf(p, "  status:%02X  INT pin:%d\r\n",
+                    vrEmuTms9918StatusPeek(g_vdp),
+                    (int)((sio_hw->gpio_out >> PIN_INT) & 1));
+            break;
+        }
+        }
+        if (!con_puts(buf))
+            return false;
+        if (++report_line == 3)
+            report = REP_NONE;
+        return true;
+
+    case REP_GPIO: {
+        uint32_t g = sio_hw->gpio_in;
+        snprintf(buf, sizeof buf,
+                 "GPIO_IN=%08lX  D=%02lX  A=%04lX  code=%lu(%s)\r\n",
+                 (unsigned long)g, (unsigned long)(g & DATA_MASK),
+                 (unsigned long)ADDR_FIELD(g), (unsigned long)EV_FIELD(g),
+                 ev_name(EV_FIELD(g)));
+        if (!con_puts(buf))
+            return false;
+        report = REP_NONE;
+        return true;
+    }
+    default:
+        return true;
+    }
+}
+
+static void start_report(int r) {
+    report = r;
+    report_line = 0;
+}
+
+static void command(int c) {
+    switch (c) {
+    case 'h': case '?': start_report(REP_HELP); break;
+    case 's': start_report(REP_STATUS); break;
+    case 'g': start_report(REP_GPIO); break;
+    case 'l':
+        g_state.log_mode = (g_state.log_mode + 1) % 3;
+        con_printf("\r\nlog: %s\r\n", g_state.log_mode == LOG_OFF ? "off" :
+                   g_state.log_mode == LOG_IO ? "I/O" : "all");
+        break;
+    case 'v':
+        g_state.vdp_en = !g_state.vdp_en;
+        int_update();
+        con_printf("\r\nVDP %s\r\n", g_state.vdp_en ? "on" : "off");
+        break;
+    case 'R':
+        if (rom_size() == 0) {
+            con_puts("\r\nno ROM image in this build (KZ80_ROM_FILE)\r\n");
+            break;
+        }
+        g_state.rom_en = true;
+        con_puts("\r\nROM on\r\n");
+        break;
+    case 'r': g_state.rom_en = false; con_puts("\r\nROM off\r\n"); break;
+    case 'A': g_state.ram_en = true;  con_puts("\r\nRAM on\r\n");  break;
+    case 'a': g_state.ram_en = false; con_puts("\r\nRAM off\r\n"); break;
+    case 'x':
+        vrEmuTms9918Reset(g_vdp);
+        int_update();
+        con_puts("\r\nVDP reset\r\n");
+        break;
+    case 'c':
+        for (int i = 0; i < 8; ++i)
+            g_state.count[i] = 0;
+        g_state.glitch = 0;
+        g_state.log_drop = 0;
+        con_puts("\r\ncounters cleared\r\n");
+        break;
+    default:
+        break;
+    }
+}
+
+void console_poll(void) {
+    tud_task();
+
+    bool conn = tud_cdc_connected();
+    if (conn && !was_connected)
+        start_report(REP_HELP);
+    was_connected = conn;
+
+    if (!conn) {
+        g_log_tail = g_log_head;        // nobody listening: discard log
+        return;
+    }
+
+    if (tud_cdc_available()) {
+        int c = tud_cdc_read_char();
+        if (c >= 0)
+            command(c);
+    }
+
+    if (report != REP_NONE) {
+        report_step();
+    } else {
+        // Bus log: a few entries per poll
+        for (int n = 0; n < 4 && g_log_tail != g_log_head; ++n) {
+            uint32_t e = g_log[g_log_tail];
+            uint32_t ev = e >> 24, addr = (e >> 8) & 0xffff, d = e & 0xff;
+            bool ok;
+            if (ev == EV_IOR || ev == EV_IOW)
+                ok = con_printf("%s %02lX %s %02lX\r\n", ev_name(ev),
+                                (unsigned long)(addr & 0xff),
+                                ev == EV_IOW ? "<-" : "->", (unsigned long)d);
+            else
+                ok = con_printf("%s %04lX %s %02lX\r\n", ev_name(ev),
+                                (unsigned long)addr,
+                                ev == EV_RAMWR ? "<-" : "->", (unsigned long)d);
+            if (!ok)
+                break;
+            g_log_tail = (g_log_tail + 1) & (LOG_SIZE - 1);
+        }
+    }
+
+    tud_cdc_write_flush();
+}
