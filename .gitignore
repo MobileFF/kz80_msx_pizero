@@ -1,3 +1,20 @@
 build/
 rom/*.rom
 rom/*.bin
+rom/*.ROM
+rom/*.BIN
+
+# KiCad local state
+*-backups/
+*.kicad_prl
+_autosave-*
+fp-info-cache
+\#auto_saved_files#
+~*.lck
+
+# Firmware with a ROM image built in (the ROM is not ours to distribute)
+firmware/*_stage4.uf2
+firmware/*_stage5.uf2
+
+# Third-party reference material
+調査用/
