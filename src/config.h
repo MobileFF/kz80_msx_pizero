@@ -63,9 +63,14 @@ enum {
 //   3 = VDP           (remove the KZ80-TMS9918A board)
 //   4 = VDP + ROM     (also remove the 28C256 from KZ80-MSXMEM)
 //   5 = VDP + ROM + RAM (remove KZ80-MSXMEM)
+//   6 = VDP + MSX2 memory map + clock chip (remove KZ80-MSXMEM): slot 0
+//       MAIN ROM, expanded slot 3 (3-0 mapper RAM, 3-1 SUB ROM), RP5C01 at
+//       I/O B4h/B5h. Prototype of the planned MSX2 memory board; see msx2.h.
 #ifndef KZ80_STAGE
 #define KZ80_STAGE 3
 #endif
+
+#define KZ80_MSX2_MEM   (KZ80_STAGE >= 6)
 
 #ifndef KZ80_INT_ACTIVE_LOW
 #define KZ80_INT_ACTIVE_LOW 0           // SBC8080 bus INT is active high

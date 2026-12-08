@@ -14,6 +14,7 @@
 
 #include "config.h"
 #include "shared.h"
+#include "msx2.h"
 
 kz80_state_t g_state;
 VrEmuTms9918 *g_vdp;
@@ -34,6 +35,10 @@ int main(void) {
 
     g_vdp = vrEmuTms9918New();
     int_init();
+#if KZ80_MSX2_MEM
+    slot3_init();
+    rtc_init();
+#endif
 
     multicore_launch_core1(core1_main);
     (void)multicore_fifo_pop_blocking();   // wait until HDMI is running

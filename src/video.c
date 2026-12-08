@@ -24,6 +24,7 @@
 
 #include "config.h"
 #include "shared.h"
+#include "msx2.h"
 
 #define LINE_WORDS      320             // 640 px / 2 symbols per word
 #define LOGICAL_LINES   240
@@ -150,6 +151,9 @@ void __not_in_flash_func(core1_main)(void) {
         if (++ly == LOGICAL_LINES) {
             ly = 0;
             g_state.frames++;
+#if KZ80_MSX2_MEM
+            rtc_poll();
+#endif
         }
     }
 }

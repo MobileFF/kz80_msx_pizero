@@ -10,6 +10,7 @@
  *   v      toggle VDP (I/O $98-$9F, INT, picture)
  *   R / r  ROM on / off   (remove the 28C256 first!)
  *   A / a  RAM on / off   (remove KZ80-MSXMEM first!)
+ *          stage 6: the whole slot 3 (mapper RAM, SUB ROM, FFFFh, FCh-FFh)
  *   x      reset VDP
  *   c      clear counters
  *
@@ -24,6 +25,7 @@
 
 #include "config.h"
 #include "shared.h"
+#include "msx2.h"
 
 static bool was_connected;
 
@@ -63,6 +65,7 @@ static const char *ev_name(uint32_t ev) {
 
 // Long reports are printed one line per poll so we never hold core1.
 enum { REP_NONE, REP_HELP, REP_STATUS, REP_GPIO };
+#define STATUS_LINES (KZ80_MSX2_MEM ? 5 : 3)
 static int report, report_line;
 
 static const char *const help_text[] = {
@@ -108,6 +111,26 @@ static bool report_step(void) {
                      (unsigned long)g_state.glitch,
                      (unsigned long)g_state.log_drop);
             break;
+#if KZ80_MSX2_MEM
+        case 3:
+            snprintf(buf, sizeof buf,
+                     "slot3: FFFF=%02X (3-%d %d %d %d) map:%02X %02X %02X %02X (%dKB) SUB:%luB resets:%lu\r\n",
+                     g_slot3.ssl, g_slot3.ssl & 3, (g_slot3.ssl >> 2) & 3,
+                     (g_slot3.ssl >> 4) & 3, (g_slot3.ssl >> 6) & 3,
+                     g_slot3.map[0], g_slot3.map[1], g_slot3.map[2], g_slot3.map[3],
+                     KZ80_MAPPER_KB, (unsigned long)sub_rom_size(),
+                     (unsigned long)g_slot3.resets);
+            break;
+        case 4: {
+            const volatile uint8_t *t = g_rtc.reg[0];
+            snprintf(buf, sizeof buf,
+                     "RTC: %d%d/%d%d/%d%d (+1980) %d%d:%d%d:%d%d dow:%d mode:%X %s\r\n",
+                     t[12], t[11], t[10], t[9], t[8], t[7],
+                     t[5], t[4], t[3], t[2], t[1], t[0], t[6], g_rtc.mode,
+                     (g_rtc.reg[1][10] & 1) ? "24h" : "12h");
+            break;
+        }
+#endif
         default: {
             char *p = buf;
             p += sprintf(p, "VDP R0-R7:");
@@ -121,7 +144,7 @@ static bool report_step(void) {
         }
         if (!con_puts(buf))
             return false;
-        if (++report_line == 3)
+        if (++report_line == STATUS_LINES)
             report = REP_NONE;
         return true;
 

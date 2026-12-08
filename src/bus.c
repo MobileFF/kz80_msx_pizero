@@ -1,6 +1,8 @@
 /*
  * core0: SBC8080 bus responder (ROM 32KB in slot 0, RAM 64KB in slot 3,
- * TMS9918A at I/O $98/$99).
+ * TMS9918A at I/O $98/$99). Stage 6 replaces the plain slot 3 RAM with the
+ * MSX2 memory map (expanded slot 3, memory mapper) and adds the clock chip;
+ * see msx2.h.
  *
  * Runs from RAM with interrupts disabled and polls SIO GPIO_IN. The slot
  * decoding and the read/write/IO distinction are done outside by a 74HC32
@@ -16,8 +18,11 @@
 
 #include "config.h"
 #include "shared.h"
+#include "msx2.h"
 
+#if !KZ80_MSX2_MEM
 uint8_t g_ram[65536];
+#endif
 
 volatile uint32_t g_log[LOG_SIZE];
 volatile uint32_t g_log_head;
@@ -114,7 +119,12 @@ static inline void log_event(uint32_t ev, uint32_t addr, uint32_t data) {
 void __not_in_flash_func(bus_run)(void) {
     const uint8_t *rom = msx_rom;
     const uint32_t rom_mask = 0x7fff;
+#if KZ80_MSX2_MEM
+    // Previous access (code << 16 | address), to spot a CPU reset.
+    uint32_t prev = 0;
+#else
     uint8_t *ram = g_ram;
+#endif
     VrEmuTms9918 *vdp = g_vdp;
 
     // core0 does nothing but this loop from now on.
@@ -144,10 +154,24 @@ void __not_in_flash_func(bus_run)(void) {
         case EV_RAMRD:
             if (!g_state.ram_en)
                 goto passive;
+#if KZ80_MSX2_MEM
+            d = slot3_read(addr);
+#else
             d = ram[addr];
+#endif
             goto drive;
 
         case EV_IOR:
+#if KZ80_MSX2_MEM
+            if (MAPPER_PORT_MATCH(addr & 0xff) && g_state.ram_en) {
+                d = mapper_read(addr);
+                goto drive;
+            }
+            if ((addr & 0xff) == RTC_PORT_DATA) {
+                d = rtc_read();
+                goto drive;
+            }
+#endif
             if (!g_state.vdp_en || !VDP_PORT_MATCH(addr & 0xff))
                 goto passive;
             if (addr & 1) {
@@ -161,7 +185,11 @@ void __not_in_flash_func(bus_run)(void) {
         case EV_RAMWR:
             d = g & DATA_MASK;
             if (g_state.ram_en)
+#if KZ80_MSX2_MEM
+                slot3_write(addr, d);
+#else
                 ram[addr] = (uint8_t)d;
+#endif
             goto passive_logged;
 
         case EV_IOW:
@@ -174,6 +202,16 @@ void __not_in_flash_func(bus_run)(void) {
                     vrEmuTms9918WriteData(vdp, (uint8_t)d);
                 }
             }
+#if KZ80_MSX2_MEM
+            else if (MAPPER_PORT_MATCH(addr & 0xff)) {
+                if (g_state.ram_en)
+                    mapper_write(addr, d);
+            } else if ((addr & 0xff) == RTC_PORT_REG) {
+                g_rtc.sel = (uint8_t)(d & 0x0f);
+            } else if ((addr & 0xff) == RTC_PORT_DATA) {
+                rtc_write(d);
+            }
+#endif
             goto passive_logged;
 
         default:
@@ -192,6 +230,13 @@ void __not_in_flash_func(bus_run)(void) {
         sio_hw->gpio_oe_clr = DATA_MASK;
         g_state.count[ev]++;
         log_event(ev, addr, d);
+#if KZ80_MSX2_MEM
+        // CPU reset: opcode fetches from 0000h then 0001h in slot 0
+        // (DI; JP ...). Handled after the cycle, so it costs no bus time.
+        if (ev == EV_ROMRD && addr == 1 && prev == (EV_ROMRD << 16))
+            slot3_reset();
+        prev = (ev << 16) | addr;
+#endif
         continue;
 
     passive:
@@ -201,11 +246,17 @@ void __not_in_flash_func(bus_run)(void) {
         d = wait_idle_last(g) & DATA_MASK;
         g_state.count[ev]++;
         log_event(ev, addr, d);
+#if KZ80_MSX2_MEM
+        prev = (ev << 16) | addr;
+#endif
         continue;
 
     passive_logged:
         wait_idle();
         g_state.count[ev]++;
         log_event(ev, addr, d);
+#if KZ80_MSX2_MEM
+        prev = (ev << 16) | addr;
+#endif
     }
 }

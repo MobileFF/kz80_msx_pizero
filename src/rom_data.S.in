@@ -6,3 +6,11 @@ msx_rom:
     @KZ80_ROM_INCBIN@
     .global msx_rom_end
 msx_rom_end:
+
+    .section .rodata.sub_rom, "a"
+    .balign 4
+    .global sub_rom
+sub_rom:
+    @KZ80_SUBROM_INCBIN@
+    .global sub_rom_end
+sub_rom_end:
