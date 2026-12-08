@@ -3,14 +3,15 @@
 #
 #   ./build.sh [stage] [rom]
 #
-#   stage : 2 = monitor only (default), 3 = VDP, 4 = VDP+ROM, 5 = VDP+ROM+RAM
+#   stage : 3 = VDP (default, the release build), 2 = monitor only,
+#           4 = VDP+ROM, 5 = VDP+ROM+RAM (debug options replacing KZ80-MSXMEM)
 #   rom   : 32KB MSX BIOS+BASIC image (needed for stage 4/5)
 #
 # Needs PICO_SDK_PATH (Pico SDK 2.1.0 or later) and arm-none-eabi-gcc.
 # Output: firmware/kz80_msx_pizero_stage<N>.uf2
 set -euo pipefail
 
-STAGE=${1:-2}
+STAGE=${1:-3}
 ROM=${2:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
 BUILD="$HERE/build/stage$STAGE"

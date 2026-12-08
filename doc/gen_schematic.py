@@ -2,7 +2,7 @@
 """Generate doc/schematic.svg for kz80_msx_pizero."""
 import sys
 
-W, H = 1600, 1290
+W, H = 1600, 1310
 out = []
 def a(s): out.append(s)
 
@@ -33,6 +33,17 @@ def res_v(x, y, ref, val, h=80):
     line(x, y + h - 15, x, y + h)
     text(x + 14, y + h / 2 - 3, ref, "t")
     text(x + 14, y + h / 2 + 14, val, "s")
+
+def jumper(x, y, ref, note=None):
+    """2-pin jumper (open), from x to x+40 at y."""
+    line(x, y, x + 10, y)
+    a(f'<circle class="part" cx="{x + 14}" cy="{y}" r="4"/>')
+    a(f'<circle class="part" cx="{x + 26}" cy="{y}" r="4"/>')
+    a(f'<path class="w" d="M{x + 10},{y - 8} Q{x + 20},{y - 18} {x + 30},{y - 8}"/>')
+    line(x + 30, y, x + 40, y)
+    text(x + 20, y - 20, ref, "p", "middle")
+    if note:
+        text(x + 20, y + 20, note, "s", "middle")
 
 def gnd(x, y):
     line(x, y, x, y + 8)
@@ -88,36 +99,41 @@ a("""<style>
  .warn { font-size:12px; fill:#b00; font-weight:bold; }
 </style>""")
 a(f'<rect x="0" y="0" width="{W}" height="{H}" fill="#ffffff"/>')
-text(30, 40, "KZ80 MSX VDP + メモリ for RP2350-PiZero　回路図", "h1")
+text(30, 40, "KZ80 MSX VDP for RP2350-PiZero　回路図", "h1")
 text(30, 62, "doc/hardware.md の配線表に準拠。INT は 74HCT125 で 5V にレベル変換。"
-     "同じ名前のネットラベル（青い旗）どうしはつながっています。", "note")
+     "同じ名前のネットラベル（青い旗）どうしはつながっています。"
+     "部品番号は KiCad 回路図（doc/kicad/）と同じ。", "note")
 
 # ---------------------------------------------------------------- section 1
-a('<rect class="box" x="20" y="80" width="960" height="720"/>')
+a('<rect class="box" x="20" y="80" width="960" height="740"/>')
 text(32, 100, "① データ・アドレス（SBC8080 バス → RP2350-PiZero）", "h2")
 
-ROW0, DY = 140, 22
+ROW0, DY = 150, 22
 rows = [(9 + i, f"D{i}", f"GP{i}") for i in range(8)] + \
        [(25 + i, f"A{i}", f"GP{8 + i}") for i in range(16)]
 hdr = {0: 27, 1: 28, 2: 3, 3: 5, 4: 8, 5: 10, 6: 31, 7: 26, 8: 24, 9: 32, 10: 23,
        11: 19, 12: 21, 13: 33, 14: 7, 15: 29, 16: 36, 17: 11, 18: 12, 19: 35,
        20: 38, 21: 40, 22: 15, 23: 16, 24: 18, 25: 22, 26: 37, 27: 13}
 
+def rn(k):
+    """Signal k (0-23 = D0-D7, A0-A15, 24-26 = EV0-EV2) -> 'RNn u-v' (same as the KiCad schematic)."""
+    u = 8 - k % 8
+    return f"RN{k // 8 + 1} {u}-{17 - u}"
+
 J1X, J1W = 60, 170
 J3X, J3W = 700, 160
-box(J1X, 115, J1W, ROW0 + DY * 23 + 20 - 115)
-text(J1X + J1W / 2, 112 - 4, "J1  SBC8080 バス", "p", "middle")
+box(J1X, 125, J1W, ROW0 + DY * 23 + 20 - 125)
+text(J1X + J1W / 2, 120, "J1  SBC8080 バス", "p", "middle")
 last_y = ROW0 + DY * 27 + 44
-box(J3X, 115, J3W, last_y - 115 + 18)
-text(J3X + J3W / 2, 108, "J3  RP2350-PiZero 40ピンヘッダ", "p", "middle")
+box(J3X, 125, J3W, last_y - 125 + 18)
+text(J3X + J3W / 2, 120, "J3  40ピン IDC → PiZero", "p", "middle")
 
 for i, (bpin, sig, gp) in enumerate(rows):
     y = ROW0 + i * DY
     text(J1X + 8, y + 4, str(bpin), "pn")
     text(J1X + J1W - 8, y + 4, sig, "t", "end")
     line(J1X + J1W, y, 420, y)
-    ref = f"RD{i}" if i < 8 else f"RA{i - 8}"
-    res_h(420, y, ref)
+    res_h(420, y, rn(i))
     line(460, y, J3X, y)
     g = int(gp[2:])
     text(J3X - 6, y - 3, str(hdr[g]), "pn", "end")
@@ -137,7 +153,7 @@ for k in range(3):
     gp = 24 + k
     label(380, y, f"EV{k}")
     line(380, y, 420, y)
-    res_h(420, y, f"RE{k}")
+    res_h(420, y, rn(24 + k))
     line(460, y, J3X, y)
     text(J3X - 6, y - 3, str(hdr[gp]), "pn", "end")
     text(J3X + 8, y + 4, f"GP{gp}", "t")
@@ -151,28 +167,35 @@ line(600, yint, J3X, yint)
 label(600, yint, "GP27_INT")
 
 # GND / 5V rows on J3 right side
-yg = 150
+yg = 160
 line(J3X + J3W, yg, J3X + J3W + 20, yg)
 gnd(J3X + J3W + 20, yg)
 text(J3X + J3W + 4, yg - 18, "6,9,14,20,", "pn")
 text(J3X + J3W + 4, yg - 6, "25,30,34,39", "pn")
 text(J3X + J3W + 34, yg + 18, "GND", "s")
-yv = 230
-text(J3X + J3W + 4, yv - 6, "2, 4（5V）", "pn")
-line(J3X + J3W, yv, J3X + J3W + 14, yv, "wd")
-text(J3X + J3W + 4, yv + 18, "開発中は", "s")
-text(J3X + J3W + 4, yv + 32, "未接続", "s")
-text(J3X + J3W + 4, yv + 46, "（→⑤ D1）", "s")
+yv = 240
+text(J3X + J3W + 4, yv - 14, "2, 4（5V）", "pn")
+line(J3X + J3W, yv, J3X + J3W + 14, yv)
+label(J3X + J3W + 14, yv, "PIZERO_5V", "right")
+text(J3X + J3W + 4, yv + 26, "→ ⑤ D1・JP2", "s")
+text(J3X + J3W + 4, yv + 50, "1, 17（3V3）", "pn")
+text(J3X + J3W + 4, yv + 64, "未接続", "s")
+for i, s_ in enumerate(("J3 は 40ピン IDC", "ボックスヘッダ。", "PiZero のヘッダと", "フラットケーブルで",
+                        "つなぐ（ピン番号", "は同じ）。")):
+    text(J3X + J3W + 4, yv + 100 + i * 16, s_, "s")
 
 # J1 GND
 yj = ROW0 + 23 * DY + 40
+box(J1X, yj - 14, J1W, 28)
 text(J1X + 8, yj + 4, "2, 4", "pn")
 text(J1X + J1W - 8, yj + 4, "GND", "t", "end")
-box(J1X, yj - 14, J1W, 28)
 line(J1X + J1W, yj, J1X + J1W + 20, yj)
 gnd(J1X + J1W + 20, yj)
 text(J1X, yj + 40, "バスの GND と PiZero の GND は必ず共通に", "warn")
-text(40, 785, "RD0〜RD7：100Ω（直結も可）　RA0〜RA15・RE0〜RE2：100〜220Ω", "note")
+text(40, 768, "RN1〜RN4：集合抵抗 180Ω（独立型 8素子、DIP16）", "note")
+text(40, 782, "「RN1 8-9」= RN1 の 8番と 9番の間の素子。100〜220Ω なら可", "note")
+text(40, 796, "RN1=D0〜D7、RN2=A0〜A7、RN3=A8〜A15、RN4=EV0〜EV2", "note")
+text(40, 810, "（RN4 の残り5素子は未使用）", "note")
 
 # ---------------------------------------------------------------- section 3 INT
 SX = 1000
@@ -194,7 +217,9 @@ gnd(ox, 320)
 text(ox + 8, oy + 26, "1OE#", "s")
 text(ox + 8, oy + 40, "1", "pn")
 # output
-line(bx + 70, qy, 1460, qy)
+line(bx + 70, qy, 1360, qy)
+jumper(1360, qy, "JP1", "INT 切り離し")
+line(1400, qy, 1460, qy)
 text(bx + 76, qy - 6, "3", "pn")
 text(bx + 90, qy - 6, "1Y", "s")
 label(1460, qy, "INT", "right")
@@ -202,14 +227,14 @@ text(1440, qy + 30, "→ J1-23", "s")
 text(bx + 10, qy - 48, "U3A  74HCT125", "p")
 text(bx + 50, 300, "U3B〜D（未使用）：入力 A・OE# は GND、出力は未接続", "s")
 text(bx + 50, 316, "VCC 14 / GND 7（+5V）", "s")
+text(nx := SX + 14, 360, "・JP1：段階2（KZ80-TMS9918A を付けたまま）は開放、段階3以降は短絡", "warn")
 # notes
-nx = SX + 14
 text(nx, 395, "・HCT は入力が TTL レベル（High ≥ 2.0V）なので GP27 の 3.3V をそのまま受けられる", "note")
 text(nx, 413, "・バスの INT はアクティブHigh。ファームは標準設定（KZ80_INT_ACTIVE_LOW=OFF）でビルド", "note")
 text(nx, 431, "・74HC125 は 5V 動作時に High 入力 3.5V 以上が必要なので代用不可", "warn")
 
 # ---------------------------------------------------------------- section 5 power
-a(f'<rect class="box" x="{SX}" y="480" width="580" height="320"/>')
+a(f'<rect class="box" x="{SX}" y="480" width="580" height="340"/>')
 text(SX + 12, 500, "⑤ 電源・パスコン", "h2")
 # decoupling caps
 def cap_v(x, y, ref, note):
@@ -225,31 +250,35 @@ def cap_v(x, y, ref, note):
 cap_v(1040, 550, "C1", "U1 14–7 間")
 cap_v(1130, 550, "C2", "U2 16–8 間")
 cap_v(1220, 550, "C3", "U3 14–7 間")
-text(SX + 14, 690, "U1(74HC32) 14/7、U2(74HC148) 16/8、U3(74HCT125) 14/7、+5V はバスから", "note")
-# standalone diode
+text(SX + 14, 680, "U1(74HC32) 14/7、U2(74HC148) 16/8、U3(74HCT125) 14/7、+5V はバスから", "note")
+# PiZero power: bus +5V -> JP2 -> D1 -> J3-2,4
 dy = 600
-text(1300, 545, "単体運用時のみ（USB は抜く）", "s")
-label(1310, dy, "+5V")
-line(1310, dy, 1350, dy, "wd")
-a(f'<polygon class="part" points="1350,{dy-10} 1350,{dy+10} 1370,{dy}"/>')
-line(1370, dy - 10, 1370, dy + 10)
-poly([(1366, dy - 10), (1370, dy - 10)])
-line(1370, dy, 1420, dy, "wd")
-text(1360, dy - 16, "D1", "p", "middle")
-text(1360, dy + 26, "ショットキー", "s", "middle")
-text(1425, dy + 4, "J3-2", "t")
-text(SX + 14, 720, "開発中：PiZero は USB-C から給電し、ヘッダの 5V（2・4番）は何もつながない。", "warn")
-text(SX + 14, 738, "ヘッダの 5V ピンは USB-C の VBUS と直結しているため。", "note")
-text(SX + 14, 762, "RP2350 の入力は 5V トレラント（3.3V 給電中のみ）。直列抵抗は、PiZero の電源が", "note")
-text(SX + 14, 780, "上がる前にバスの 5V が入る場合の保護用。", "note")
+text(1320, 545, "PiZero の電源（D1 は常に実装）", "s")
+label(1330, dy, "+5V")
+jumper(1330, dy, "JP2", "電源切替")
+line(1370, dy, 1400, dy)
+a(f'<polygon class="part" points="1400,{dy-10} 1400,{dy+10} 1420,{dy}"/>')
+line(1420, dy - 10, 1420, dy + 10)
+poly([(1416, dy - 10), (1420, dy - 10)])
+poly([(1420, dy + 10), (1424, dy + 10)])
+line(1420, dy, 1450, dy)
+text(1410, dy - 16, "D1", "p", "middle")
+text(1410, dy + 26, "1N5819", "s", "middle")
+label(1450, dy, "PIZERO_5V", "right")
+text(1455, dy + 30, "→ J3-2, 4", "s")
+text(SX + 14, 700, "JP2 開放：開発中。PiZero は USB-C から給電、バスとは GND だけ共通。", "note")
+text(SX + 14, 716, "JP2 短絡：単体運用。バスから給電（約 4.6V）。このとき USB は抜く。", "note")
+text(SX + 14, 734, "ヘッダの 5V ピンは USB-C の VBUS と直結。JP2 短絡のまま USB をつながないこと。", "warn")
+text(SX + 14, 760, "RP2350 の入力は 5V トレラント（3.3V 給電中のみ）。直列抵抗は、PiZero の電源が", "note")
+text(SX + 14, 778, "上がる前にバスの 5V が入る場合の保護用。", "note")
 
 # ---------------------------------------------------------------- section 2 logic
-LY = 820
+LY = 840
 a(f'<rect class="box" x="20" y="{LY}" width="1560" height="450"/>')
 text(32, LY + 20, "② アクセス種別の検出（74HC32 + 74HC148、5V で動作）", "h2")
 
 # J1 control pins
-ctl = [(17, "IOR#"), (18, "MEMR#"), (19, "IOW#"), (20, "MEMW#"), (23, "INT"), ("—", "+5V")]
+ctl = [(17, "IOR#"), (18, "MEMR#"), (19, "IOW#"), (20, "MEMW#"), (23, "INT"), ("1, 3", "+5V")]
 cy0 = LY + 70
 box(J1X, cy0 - 20, J1W, len(ctl) * 30 + 10)
 text(J1X + J1W / 2, cy0 - 26, "J1  SBC8080 バス（制御）", "p", "middle")
@@ -259,19 +288,20 @@ for i, (p, s) in enumerate(ctl):
     text(J1X + J1W - 8, y + 4, s, "t", "end")
     line(J1X + J1W, y, J1X + J1W + 30, y)
     label(J1X + J1W + 30, y, s, "right")
-text(J1X, cy0 + 6 * 30 + 6, "+5V はバスの電源ピンから", "s")
+text(J1X, cy0 + 6 * 30 + 6, "J1 は 2×20 L型ピンヘッダ（KZ80-TMS9918A と同じ位置）", "s")
 
 # J2 MSXCTRG
 jy = LY + 330
 box(J1X, jy - 20, J1W, 70)
-text(J1X + J1W / 2, jy - 26, "J2  KZ80-MSXCTRG の J3", "p", "middle")
+text(J1X + J1W / 2, jy - 26, "J2  → KZ80-MSXCTRG の J3", "p", "middle")
 for i, (p, s) in enumerate([(1, "SLT0#"), (3, "SLT3#")]):
     y = jy + i * 30
     text(J1X + 8, y + 4, str(p), "pn")
     text(J1X + J1W - 8, y + 4, s, "t", "end")
     line(J1X + J1W, y, J1X + J1W + 30, y)
     label(J1X + J1W + 30, y, s, "right")
-text(J1X, jy + 76, "※ J3 のピン配置は実機で要確認", "s")
+text(J1X, jy + 66, "1×5 ピンヘッダ。2, 4, 5 番は未接続（REV2.1 で確認済み）", "s")
+text(J1X, jy + 82, "MSXCTRG J3 の 1・4 番は KZ80-MSXMEM の J2 へも分岐", "s")
 
 # gates
 GX = 560
@@ -352,7 +382,7 @@ for i, (s, c) in enumerate(codes):
     text(tx + 150, ty + 14 + i * 20, c, "t")
 text(tx, ty + 150, "I0 を使わないのは、有効時も", "s")
 text(tx, ty + 166, "111 になり区別できないため。", "s")
-text(tx, ty + 186, "EV0〜EV2 は ① の RE0〜RE2 を", "s")
+text(tx, ty + 186, "EV0〜EV2 は ① の RN4 を", "s")
 text(tx, ty + 202, "通って GP24〜26 へ。", "s")
 
 a("</svg>")

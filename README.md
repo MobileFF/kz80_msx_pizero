@@ -1,14 +1,17 @@
-# KZ80 MSX VDP + メモリ for RP2350-PiZero
+# KZ80 MSX VDP for RP2350-PiZero
+
+*Firmware and an adapter board that replace the TMS9918A video board of a KZ80-based MSX1 clone with a Waveshare RP2350-PiZero (HDMI output). Documentation is in Japanese.*
 
 KZ80基板で組んだ偽MSX1（kuninet氏の [KZ80基板たちで偽MSX1](https://kuninet.org/2024/04/28/kz80%E5%9F%BA%E6%9D%BF%E3%81%9F%E3%81%A1%E3%81%A7%E5%81%BDmsx1/)）の
-**VDPボード（KZ80-TMS9918A）とメモリボード（KZ80-MSXMEM）** を、
-Waveshare **RP2350-PiZero** 1台で置き換えるファームウェアです。
+**VDPボード（KZ80-TMS9918A）** を Waveshare **RP2350-PiZero** で置き換え、HDMI モニタに映すためのファームウェアです。
+メモリは KZ80 の **KZ80-MSXMEM をそのまま使います**（正式版 = 段階3）。
 
 - TMS9918A を [vrEmuTms9918](https://github.com/visrealm/vrEmuTms9918) でエミュレートし、基板内蔵の mini-HDMI から 640×480@60Hz で出力（[PicoDVI](https://github.com/Wren6991/PicoDVI) の libdvi、PIO+DMA）
-- スロット0の ROM 32KB（MSX BIOS+BASIC）とスロット3の RAM 64KB を内蔵 SRAM で応答
+- デバッグ用の選択肢として、スロット0の ROM 32KB とスロット3の RAM 64KB を内蔵 SRAM で応答させることもできます（段階4・5。KZ80-MSXMEM の代わり）
+- USB シリアルのコンソールで、バスのアクセスを観測できます
 - 外付け部品は 74HC32・74HC148・74HCT125 の3個と抵抗・コンデンサのみ
 
-> **状態: 段階5まで実機で動作確認済み**（KZ80-CPUB REV3、水晶 3.579545MHz）。BASIC の起動とリセットを確認しています。
+> **状態: 正式版（段階3）は実機で動作確認済み**（KZ80-CPUB REV3、水晶 3.579545MHz、KZ80-MSXMEM 併用）。デバッグ用の段階5も BASIC の起動とリセットを確認しています。
 > 下記の「立ち上げ手順」に沿って段階的に確認してください。
 
 ## 構成
@@ -27,7 +30,8 @@ Waveshare **RP2350-PiZero** 1台で置き換えるファームウェアです。
 | core0 | バス応答専用ループ（割り込み禁止・SRAM上で実行）。GPIOを1回読むとデータ・アドレス・アクセス種別がそろう |
 | core1 | VDP の描画と HDMI 出力、空き時間に USB シリアルのコンソール |
 
-配線と外付けロジックの詳細は **[doc/hardware.md](doc/hardware.md)** を参照してください。
+配線と外付けロジックの詳細は **[doc/hardware.md](doc/hardware.md)**、部品表は **[doc/bom.md](doc/bom.md)** を参照してください。
+KiCad の回路図と PCB（KZ80-TMS9918A と同じ外形）は [doc/kicad/](doc/kicad/) にあります。PCB はまだ製造・実機確認をしていません（動作確認はユニバーサル基板での手配線です）。
 
 ## ビルド
 
@@ -35,14 +39,14 @@ Waveshare **RP2350-PiZero** 1台で置き換えるファームウェアです。
 
 ```bash
 export PICO_SDK_PATH=/path/to/pico-sdk
-./build.sh 2                    # 段階2: モニタのみ
-./build.sh 3                    # 段階3: VDP
-./build.sh 4 path/to/msx.rom    # 段階4: VDP + ROM
-./build.sh 5 path/to/msx.rom    # 段階5: VDP + ROM + RAM
+./build.sh                      # 正式版（段階3: VDP）
+./build.sh 2                    # 段階2: モニタのみ（立ち上げ・デバッグ用）
+./build.sh 4 path/to/msx.rom    # 段階4: VDP + ROM（デバッグ用）
+./build.sh 5 path/to/msx.rom    # 段階5: VDP + ROM + RAM（デバッグ用）
 ```
 
-- 出力は `firmware/kz80_msx_pizero_stage<N>.uf2`。段階2・3はビルド済みのものを同梱しています。
-- ROM は **ちょうど32KB**（0000h〜7FFFh、MSX BIOS + BASIC）のイメージが必要です。ROM はリポジトリに含めていません。
+- 出力は `firmware/kz80_msx_pizero_stage<N>.uf2`。**正式版は `kz80_msx_pizero_stage3.uf2`** です。段階2・3はビルド済みのもの（実機で確認したもの）を同梱しています。段階4・5は ROM イメージを含むため、配布していません。
+- 段階4・5（デバッグ用）だけ、**ちょうど32KB**（0000h〜7FFFh、MSX BIOS + BASIC）の ROM イメージが必要です。ROM はリポジトリに含めていません。
   手持ちの実機の吸い出しや、[C-BIOS](https://cbios.sourceforge.net/) の MSX1 用メインROMなどを用意してください。
 - `-DKZ80_INT_ACTIVE_LOW=ON` で INT をアクティブLowに変更できます（標準はアクティブHigh）。
 
@@ -50,15 +54,26 @@ export PICO_SDK_PATH=/path/to/pico-sdk
 
 RP2350-PiZero の **Key1（BOOT）を押しながら USB-C（電源・書き込み側）を接続** すると USB ドライブとして見えるので、`.uf2` をコピーします。
 
-## 立ち上げ手順（段階的に置き換える）
+## 立ち上げ手順
 
 | 段階 | ファームウェア | 外すもの | 確認すること |
 |---|---|---|---|
 | 1 | stage2 | （PiZero単体） | HDMI にカラーバーが出る |
 | 2 | stage2 | なし（PiZero をバスに追加） | `g`・`l` でバスの信号を観測。アドレス、データ、アクセス種別、`$98/$99` へのアクセスが正しく見える |
-| 3 | stage3 | KZ80-TMS9918A | BASIC の起動画面が HDMI に出る |
-| 4 | stage4 | MSXMEM の 28C256 | ROM を PiZero から出して起動する |
-| 5 | stage5 | KZ80-MSXMEM | RAM も PiZero で動く |
+| 3 | **stage3（正式版）** | KZ80-TMS9918A | BASIC の起動画面が HDMI に出る |
+
+段階3が完成形です。KZ80-MSXMEM はそのまま使います。
+
+### デバッグ用の選択肢（KZ80-MSXMEM の代わり）
+
+ROM や RAM を PiZero から出すと、MSXMEM 側の故障の切り分けや、ROM イメージの差し替えを試すのに使えます。
+
+| 段階 | ファームウェア | 外すもの | 内容 |
+|---|---|---|---|
+| 4 | stage4 | MSXMEM の 28C256 | ROM を PiZero から出す |
+| 5 | stage5 | KZ80-MSXMEM | ROM と RAM を PiZero から出す |
+
+- コンソールの `R`/`r`、`A`/`a` でも切り替えられますが、**切り替えるのは対応するチップや基板を外しているときだけ**にしてください。
 
 - **元の基板やチップを外す前に、その機能を有効にしないでください。** 両方がバスを駆動してぶつかります。
 - **電源投入時の注意**: PiZero の起動（HDMI 表示開始）には少し時間がかかります。
@@ -99,9 +114,14 @@ USB-C（電源・書き込み側）を PC につなぐと CDC シリアルとし
 | `lib/libdvi/` | PicoDVI の libdvi（BSD-3-Clause、GPIO32以上対応の修正あり。`PROVENANCE.md` 参照） |
 | `lib/vrEmuTms9918/` | TMS9918A エミュレータ（MIT、2コア共有のための修正あり。`PROVENANCE.md` 参照） |
 | `boards/` | RP2350-PiZero（RP2350B）用のボード定義 |
-| `doc/` | 配線・ハードウェア資料 |
-| `firmware/` | ビルド済み `.uf2` |
+| `doc/` | 配線・ハードウェア資料、部品表、回路図（SVG） |
+| `doc/kicad/` | KiCad の回路図・PCB と、それを生成・検査するスクリプト |
+| `firmware/` | ビルド済み `.uf2`（段階2・3のみ） |
+| `rom/` | 段階4・5用の ROM イメージを置く場所（ROM 自体は git の管理外） |
 
 ## ライセンス
 
-このプロジェクトのコードは MIT ライセンスです（`LICENSE`）。同梱ライブラリはそれぞれのライセンスに従います。
+このプロジェクトのコードと資料は MIT ライセンスです（`LICENSE`）。同梱ライブラリはそれぞれのライセンスに従います（`lib/*/LICENSE`）。
+
+KZ80 の各基板は kuninet 氏の設計です。このリポジトリには KZ80 基板の回路図などは含めていません。
+MSX は MSX Licensing Corporation の商標です。

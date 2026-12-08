@@ -1,23 +1,39 @@
 # ハードウェア（配線・外付けロジック）
 
-Waveshare RP2350-PiZero 1台で、KZ80 の偽MSX1構成から次の2枚を置き換えます。
+Waveshare RP2350-PiZero で、KZ80 の偽MSX1構成の **KZ80-TMS9918A**（VDP、VRAM、映像出力）を置き換え、内蔵の mini-HDMI から出力します（正式版 = 段階3）。
 
-- **KZ80-TMS9918A**（VDP、VRAM、映像出力）→ 内蔵の mini-HDMI から出力
-- **KZ80-MSXMEM**（スロット0の ROM 32KB、スロット3の RAM 64KB）
+KZ80-CPUB REV3、KZ80-MSXCTRG（スロット選択とカートリッジ）、**KZ80-MSXMEM**、KZ80-YM2149、KZ80-USBKBD はそのまま使います。
 
-KZ80-CPUB REV3、KZ80-MSXCTRG（スロット選択とカートリッジ）、KZ80-YM2149、KZ80-USBKBD はそのまま使います。
-スロット信号（SLT0#、SLT3#）は KZ80-MSXCTRG の J3 から取ります。
+デバッグ用の選択肢（段階4・5）として、**KZ80-MSXMEM** の ROM 32KB・RAM 64KB を PiZero から出すこともできます。
+そのために、スロット信号（SLT0#、SLT3#）を KZ80-MSXCTRG の J3 から取り、74HC32 でメモリアクセスを判別しています（正式版でも、バスログでメモリアクセスを観測するのに使います）。
 
 部品表: **[bom.md](bom.md)**
 
 回路図: **[schematic.svg](schematic.svg)**（`python3 doc/gen_schematic.py doc/schematic.svg` で再生成）
 
-KiCad 回路図: **[kicad/kz80_msx_pizero.kicad_sch](kicad/kz80_msx_pizero.kicad_sch)**（KiCad 6 形式。7・8 でも開けます。プロジェクトは `kicad/kz80_msx_pizero.kicad_pro`）
+KiCad 回路図: **[kicad/kz80_msx_pizero.kicad_sch](kicad/kz80_msx_pizero.kicad_sch)**（KiCad 6 形式で生成。KiCad 7〜9 で開けます。プロジェクトは `kicad/kz80_msx_pizero.kicad_pro`）
 - 端子どうしを線で結んだ回路図です。● のない交差はつながっていません。
 - J1（SBC8080 バス）、J3（PiZero のヘッダ）、J2（MSXCTRG の J3）はプロジェクト用シンボル（`kicad/kz80.kicad_sym`）で、ピン番号は実物のまま、並びだけ信号順にしています。
 - 74HC32・74HC148・74HCT125 は KiCad 標準ライブラリの 74LS32・74LS148・74LS125 のシンボル（ピン配置は同じ）を使い、値を 74HC/74HCT に変えています。
 - `python3 doc/kicad/gen_kicad_sch.py` で再生成、`python3 doc/kicad/check_kicad_sch.py` でこの資料の配線表と一致するか（と、線の重なりなど）を確認できます。
-- フットプリントは未設定です。
+- フットプリントは設定済み（すべてスルーホール部品）。バスの VCC（1・3番）は +5V に接続しています（KZ80-CPUB の回路図より）。
+
+KiCad PCB: **[kicad/kz80_msx_pizero.kicad_pcb](kicad/kz80_msx_pizero.kicad_pcb)**（KiCad 9 形式）
+- **まだ製造・実機確認をしていません。** 実機での確認はユニバーサル基板の手配線で行いました。発注する前に、回路図と照らし合わせて確認してください。
+- 外形・取付穴（M3 ×4）・バスコネクタ（2×20 L型ピンヘッダ）の位置は **KZ80-TMS9918A と同じ**（100×75mm）。置き換える基板と同じ場所に差せます。
+- 2層。配線は Freerouting による自動配線で、全ネット接続済み。表裏に GND のベタ。信号 0.25mm、電源（+5V・GND・PIZERO_5V）0.6mm、クリアランス 0.2mm。
+- PiZero とは **J3（40ピン IDC ボックスヘッダ）からフラットケーブル**でつなぎます。ピン番号は PiZero のヘッダと同じです。
+- KiCad 9 の DRC（回路図との一致チェック付き、`kicad/kz80_msx_pizero-drc.rpt`）でエラーなし。
+  警告は1件だけ: バスコネクタ J1 はピンが基板の外に出る L型ヘッダ（元の KZ80-TMS9918A と同じ）なので、基板の外にかかるピン部分のシルクを消しており、ライブラリのフットプリントと違うという警告が出ます（意図どおり）。
+- 一部の GND ピン（パッド）は、サーマルの先がベタの小島にしかつながらないため、ベタに直結（ソリッド接続）にしています。
+- サムネイル: [kicad/pcb_preview_top.png](kicad/pcb_preview_top.png)（部品面）、[kicad/pcb_preview_bottom.png](kicad/pcb_preview_bottom.png)（裏面）
+- `python3 doc/kicad/gen_kicad_pcb.py route freerouting-1.9.0.jar` で回路図から作り直せます（KiCad 9 の pcbnew Python と kicad-cli、Java 17、Xvfb が必要。Freerouting は 1.9.0）。部品の配置はスクリプト内の `PLACE` で変えられます。
+
+### JP1（INT の切り離し）
+
+74HCT125 の出力とバスの INT（23番）の間に 2ピンのジャンパ JP1 があります。
+- **段階2（KZ80-TMS9918A を付けたまま）では開放。** ビデオボードも INT を出しているので、ぶつからないようにするためです。
+- **段階3以降は短絡。**
 
 ## RP2350-PiZero について（回路図 RP2350-PiZero.pdf より）
 
@@ -104,7 +120,7 @@ GPIO を1回読むだけで、下位8ビット=データ、次の16ビット=ア
 ### その他
 
 - 各ICに 0.1µF のパスコン。
-- アドレス・制御線には 100〜220Ω の直列抵抗を入れると、電源投入直後（PiZero の 3.3V が上がる前）の5V入力に対して安心です。データ線は直結か 100Ω 程度。
+- D0〜D7・A0〜A15・EV0〜EV2 には直列抵抗（集合抵抗 RN1〜RN4、180Ω）を入れています。電源投入直後（PiZero の 3.3V が上がる前）に 5V が入る場合の保護用で、100〜220Ω なら何でもかまいません。
 
 ## ほかの KZ80 基板の設定
 
@@ -118,7 +134,13 @@ GPIO を1回読むだけで、下位8ビット=データ、次の16ビット=ア
 
 KZ80-TMS9918A のジャンパ（I/O 98h、JP2 を SBC BUS 側）は、この基板で置き換えるので不要です。
 
-KZ80-MSXCTRG（回路図 `調査用/KZ80-MSXCTRG-REV2.1.pdf` より）:
+KZ80-MSXMEM REV2（正式版の段階3、デバッグ用の段階4で併用。KZ80-MSXMEM の回路図より）:
+- J2（MSX SLOT）で使うのは **1番 SLT0#（ROM）と 4番 SLT3（RAM、アクティブHigh）** だけ。MSXCTRG の J3 とは同じピン番号どうしでつなぎます。
+  この基板が使う 1番・3番と合わせて、**MSXCTRG の J3 の 1・3・4番を両方の基板に分けて配線**してください（すべて入力なので分岐して問題ありません）。
+- JP1（RAM SIZE）は 64kB（1-2）。
+- データ線のバッファはなく、28C256 の CS# は SLT0#・A15 から直接作られるので、**28C256 を抜けば ROM 側はバスを駆動しません**（段階4で安全）。
+
+KZ80-MSXCTRG（KZ80-MSXCTRG REV2.1 の回路図より）:
 - J3（SLT-JP）: 1=SLT0#、2=SLT2#、3=SLT3#、4=SLT3（U4D で反転）、5=INT-J。この基板は 1 番と 3 番を使います。
   SLT0#/SLT3# は MREQ 中（リフレッシュを除く）だけ Low になるので、そのまま 74HC32 に入れられます。
 - JP1（INT_JP、3ピン）: 中央（2番）がカートリッジの INT#（10k でプルアップ）。
@@ -130,8 +152,15 @@ KZ80-MSXCTRG（回路図 `調査用/KZ80-MSXCTRG-REV2.1.pdf` より）:
 
 ヘッダの5Vピン（2番・4番）は **USB-C の VBUS と直結** です。
 
-- **開発中**: PiZero は USB から給電し、バスとは **GND だけ** 共通にします（5Vピンはつながない）。
-- **単体運用**: バスの5Vをショットキーダイオード経由でヘッダの2番ピンへ。このとき USB は抜いておきます。
+PCB では、バスの +5V → **JP2** → **D1**（1N5819）→ J3 の2・4番（PiZero の 5V）とつないでいます。D1 は常に付けておき、JP2 のジャンパピンで切り替えます。
+
+| 使い方 | JP2 | PiZero の電源 | USB |
+|---|---|---|---|
+| **開発中** | **開放** | USB（PC）から給電。バスとは **GND だけ** 共通 | 書き込み・デバッグ用シリアルに使う |
+| **単体運用** | **短絡** | バスから給電（D1 で約 0.3〜0.4V 下がり、約 4.6V） | **抜く** |
+
+- **JP2 を短絡したまま USB をつながないでください。** バスの 5V が USB の 5V より高いと、D1 を通って PC の USB に電流が流れ込みます（D1 が止めるのは逆向きだけ）。
+- 単体運用ではバスと PiZero が同時に立ち上がりますが、PiZero の起動（HDMI 表示開始）を待ってから CPUB のリセットを押すのは同じです。
 
 ## 電圧レベル
 
@@ -140,11 +169,11 @@ KZ80-MSXCTRG（回路図 `調査用/KZ80-MSXCTRG-REV2.1.pdf` より）:
 
 ## 実機での確認結果
 
-KZ80-CPUB REV3 + KZ80-MSXCTRG REV2.1 + KZ80-YM2149 + KZ80-USBKBD の構成で、**段階5（VDP+ROM+RAM）で BASIC が起動し、リセットも正常**に動くことを確認しました。
+KZ80-CPUB REV3 + KZ80-MSXCTRG REV2.1 + KZ80-YM2149 + KZ80-USBKBD の構成で、**段階3（VDP）と段階5（VDP+ROM+RAM）で BASIC が起動し、リセットも正常**に動くことを確認しました。
 
 - **CPUB の水晶は 3.579545MHz が必須。** 標準の 7.3728MHz のままだと、起動が途中（「Copyright 1983 by Microsoft」の表示）で止まったり、毎回結果が変わったりします（読み出しの応答が間に合わないため）。
 - **バスのクロック（8番）は CPUB が出します。** KZ80-TMS9918A の JP3（CLK/CPUCLK）でバスにクロックを入れると、CPUB の発振出力とぶつかって動きません（このファームウェアの構成では TMS9918A 基板は外すので関係ありませんが、元の構成に戻すときの注意）。
-- INT はアクティブHigh で正しく動作（回路図 `調査用/Z80-CPUB.pdf` でも、バスの INT は 74HC04 で反転して Z80 の INT# へ。74HC04 の入力なので 5V 駆動＝74HCT125 が必要）。
+- INT はアクティブHigh で正しく動作（KZ80-CPUB の回路図でも、バスの INT は 74HC04 で反転して Z80 の INT# へ。74HC04 の入力なので 5V 駆動＝74HCT125 が必要）。
 - CPUB にはデータ・アドレスのバッファがなく、Z80（Z84C00、VIH 2.2V）が直接バスにつながるので、PiZero の 3.3V 出力で読めます。
 - MSXCTRG の J3 は 1=SLT0#、2=SLT2#、3=SLT3#、4=SLT3、5=INT-J（REV2.1 の回路図どおり）。
 
@@ -156,6 +185,7 @@ KZ80-CPUB REV3 + KZ80-MSXCTRG REV2.1 + KZ80-YM2149 + KZ80-USBKBD の構成で、
 | `A=0000` から変わらない、Z80 の BUSRQ# が Low、RESET# が中間電位 | 自作基板の配線ミス（未接続にすべきバスのピンに配線していた。バス 24番 HOLD が High になると CPUB が BUSRQ# を出す） |
 | ROMRD が数えられない／触ると動いたり止まったり | **74HC148 の 3・4番（I6・I7）と 5番（EI）が未接続**。I6・I7 は 5V、EI は GND に必ずつなぐ |
 | 起動が途中で止まる、結果が毎回違う | CPUB の水晶が 7.3728MHz のまま |
+| 段階3（MSXMEM 併用）で起動しない | MSXMEM の J2 に SLT0#（1番）・SLT3（4番）が届いていない。MSXCTRG の J3 から MSXMEM（1・4番）とこの基板（1・3番）の両方へ分けて配線する |
 
 ### 改善案（未実施）
 

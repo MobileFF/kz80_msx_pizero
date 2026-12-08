@@ -182,6 +182,70 @@ def custom_symbol(name, ref, value, rect, pins):
 
 CUSTOM = {}
 
+# Footprints (KiCad 6 standard libraries), by reference
+FOOTPRINTS = {
+    "J1": "Connector_PinHeader_2.54mm:PinHeader_2x20_P2.54mm_Horizontal",
+    "J2": "Connector_PinHeader_2.54mm:PinHeader_1x05_P2.54mm_Vertical",
+    "J3": "Connector_IDC:IDC-Header_2x20_P2.54mm_Vertical",
+    "JP1": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+    "JP2": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+    "U1": "Package_DIP:DIP-14_W7.62mm",
+    "U2": "Package_DIP:DIP-16_W7.62mm",
+    "U3": "Package_DIP:DIP-14_W7.62mm",
+    "D1": "Diode_THT:D_DO-41_SOD81_P10.16mm_Horizontal",
+    "RN": "Package_DIP:DIP-16_W7.62mm",      # 8 isolated resistors (e.g. Bourns 4116R-1)
+    "C": "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm",
+    "H": "MountingHole:MountingHole_3.2mm_M3",
+}
+
+
+def footprint_of(ref):
+    if ref.startswith("#"):
+        return ""
+    if ref in FOOTPRINTS:
+        return FOOTPRINTS[ref]
+    return FOOTPRINTS.get(ref.rstrip("0123456789"), "")
+
+
+def rpack_symbol():
+    """8 isolated resistors in a DIP-16, one resistor per unit (unit u: pins u and 17-u),
+    drawn like Device:R so each one can sit in its own signal row."""
+    _, r = lib_symbol("Device", "R")
+    name = "R_Pack08_Split"
+    sym = [r[0], Q(name)]
+    for e in r[2:]:
+        if isinstance(e, list) and e[0] == "pin_numbers":
+            continue                                   # show the pin numbers
+        if isinstance(e, list) and e[0] == "property" and e[1] == "Reference":
+            e = [e[0], e[1], Q("RN")] + e[3:]
+        if isinstance(e, list) and e[0] == "symbol":
+            if e[1].endswith("_0_1"):
+                sym.append(["symbol", Q(name + "_0_1")] + e[2:])
+            else:
+                for u in range(1, 9):
+                    unit = ["symbol", Q(f"{name}_{u}_1")]
+                    for p in e[2:]:
+                        if isinstance(p, list) and p[0] == "pin":
+                            num = find(p, "number")[0]
+                            new = str(u) if num[1] == "1" else str(17 - u)
+                            p = [x if x is not num else [num[0], Q(new)] + num[2:] for x in p]
+                        unit.append(p)
+                    sym.append(unit)
+            continue
+        sym.append(e)
+    return sym
+
+
+RPACK = None
+
+
+def rpack_unit(k):
+    """Signal k (0-23 = D0-D7, A0-A15; 24-26 = EV0-EV2) -> (ref, unit, bus-side pin, PiZero-side pin).
+    Unit 8 is at the left end of the package on the PCB, so D0/A0/A8/EV0 use unit 8."""
+    ref = f"RN{k // 8 + 1}"
+    u = 8 - k % 8
+    return ref, u, str(u), str(17 - u)
+
 
 class Part:
     def __init__(self, lib, name, ref, value, x, y, rot=0, unit=1, fields=None, sym=None):
@@ -195,12 +259,13 @@ class Part:
         self.ref, self.value, self.x, self.y, self.rot, self.unit = ref, value, x, y, rot, unit
         self.pins = pins_of(self.sym, unit)
         self.uuid = U()
+        fp = footprint_of(ref)
         props = [
             ["property", Q("Reference"), Q(ref), ["id", "0"], ["at", fmt(x + 2.54), fmt(y - 2.54), "0"],
              FONT + [["justify", "left"]]],
             ["property", Q("Value"), Q(value), ["id", "1"], ["at", fmt(x + 2.54), fmt(y + 2.54), "0"],
              FONT + [["justify", "left"]]],
-            ["property", Q("Footprint"), Q(""), ["id", "2"], ["at", fmt(x), fmt(y), "0"], FONT + ["hide"]],
+            ["property", Q("Footprint"), Q(fp), ["id", "2"], ["at", fmt(x), fmt(y), "0"], FONT + ["hide"]],
             ["property", Q("Datasheet"), Q("~"), ["id", "3"], ["at", fmt(x), fmt(y), "0"], FONT + ["hide"]],
         ]
         for i, (k, v) in enumerate((fields or {}).items()):
@@ -210,12 +275,13 @@ class Part:
             props[0][-1] = FONT + ["hide"]
         self.props = props
         self.node = ["symbol", ["lib_id", Q(self.lib_id)], ["at", fmt(x), fmt(y), str(rot)],
-                     ["unit", str(unit)], ["in_bom", "no" if ref.startswith("#") else "yes"],
+                     ["unit", str(unit)],
+                     ["in_bom", "no" if ref.startswith("#") or lib == "Mechanical" else "yes"],
                      ["on_board", "no" if ref.startswith("#") else "yes"], ["uuid", self.uuid]] + props + \
                     [["pin", Q(n), ["uuid", U()]] for n in self.pins]
         items.append(self.node)
         instances.append(["path", Q("/" + self.uuid), ["reference", Q(ref)], ["unit", str(unit)],
-                          ["value", Q(value)], ["footprint", Q("")]])
+                          ["value", Q(value)], ["footprint", Q(fp)]])
         PARTS.append(self)
 
     def place_ref(self, dx, dy, vdx=None, vdy=None, hide_value=False, hide_ref=False):
@@ -329,7 +395,9 @@ for i in range(16):
     j1_pins.append((25 + i, f"A{i}", row(8 + i)))
 j1_pins += [(23, "INT", Y_INT), (17, "IOR#", Y_IOR), (19, "IOW#", Y_IOW),
             (18, "MEMR#", Y_MEMR), (20, "MEMW#", Y_MEMW)]
-j1_left = [(n, "NC", row(i)) for i, n in enumerate((1, 3, 5, 6, 7, 8, 21, 22, 24))]
+J1_NC = (5, 6, 7, 8, 21, 22, 24)
+j1_left = [(n, "VCC", row(i)) for i, n in enumerate((1, 3))]
+j1_left += [(n, "NC", row(2 + i)) for i, n in enumerate(J1_NC)]
 j1_left += [(2, "GND", 241.3), (4, "GND", 246.38)]
 sym = custom_symbol(
     "SBC8080_BUS", "J", "SBC8080_BUS", (-15.24, 2.54, 0, -(254.0 - Y0)),
@@ -337,8 +405,10 @@ sym = custom_symbol(
     [(n, nm, -20.32, -(y - Y0), 0, "passive") for n, nm, y in j1_left])
 J1 = Part("kz80", "SBC8080_BUS", "J1", "SBC8080 バス", X_J1, Y0, sym=sym)
 J1.place_ref(-15.24, -5.08, vdx=-15.24, vdy=-2.54)
-for n, _, _ in j1_left[:9]:
+for n in J1_NC:
     nc(J1, n)
+pwr_pin(J1, 1, "+5V", 2.54)
+pwr_pin(J1, 3, "+5V", 2.54)
 pwr_pin(J1, 2, "GND", 2.54)
 pwr_pin(J1, 4, "GND", 2.54)
 
@@ -369,22 +439,29 @@ for n in (2, 4, 5):
 # ---- D0-D7 / A0-A15: straight through the series resistors
 X_R = 101.6
 X_A15_TAP = 55.88
+RPACK = rpack_symbol()
+RN_USED = {}
 for k in range(24):
-    ref, val = (f"RD{k}", "100") if k < 8 else (f"RA{k - 8}", "220")
-    r = Part("Device", "R", ref, val, X_R, row(k), rot=90)
-    r.place_ref(-2.54, -1.905, hide_value=True)
+    ref, u, pb, pz = rpack_unit(k)
+    r = Part("kz80", "R_Pack08_Split", ref, "180", X_R, row(k), rot=90, unit=u, sym=RPACK)
+    r.place_ref(-2.54, -1.905, hide_value=k % 8 != 0)
+    RN_USED.setdefault(ref, set()).add(u)
     bus_pin = 9 + k if k < 8 else 25 + k - 8
     if k == 23:      # A15 also goes down to U1A
-        path(J1.p(bus_pin), (X_A15_TAP, row(k)), r.p(1))
+        path(J1.p(bus_pin), (X_A15_TAP, row(k)), r.p(pb))
     else:
-        path(J1.p(bus_pin), r.p(1))
-    path(r.p(2), J3.p(HDR[k]))
-text("RD0〜RD7 = 100Ω（直結も可）\nRA0〜RA15・RE0〜RE2 = 220Ω（100〜220Ω）", 92.71, 27.94, 1.27)
+        path(J1.p(bus_pin), r.p(pb))
+    path(r.p(pz), J3.p(HDR[k]))
+text("RN1〜RN4 = 集合抵抗 180Ω（独立8素子、DIP16）\nRN1=D0〜D7、RN2=A0〜A7、RN3=A8〜A15、RN4=EV0〜EV2（5素子は未使用）\n"
+     "（100〜220Ω なら可）", 82.55, 25.4, 1.27)
 
-# ---- INT: GP27 -> 74HCT125 gate A -> bus INT (one straight line)
+# ---- INT: GP27 -> 74HCT125 gate A -> JP1 -> bus INT (one straight line)
 U3A = Part("74xx", "74LS125", "U3", "74HCT125", 120.65, Y_INT, rot=180, unit=1)
 U3A.place_ref(3.81, 5.08, vdx=-3.81, vdy=7.62)
-path(J1.p(23), U3A.p("3"))
+JP1 = Part("Jumper", "Jumper_2_Open", "JP1", "INT", 78.74, Y_INT)
+JP1.place_ref(-2.54, -3.81, vdx=-1.27, vdy=3.81)
+path(J1.p(23), JP1.p(1))
+path(JP1.p(2), U3A.p("3"))
 path(U3A.p("2"), J3.p(HDR[27]))
 pwr_pin(U3A, "1", "GND")
 
@@ -405,14 +482,23 @@ nc(U2, "15")
 X_RE = 137.16
 re_ = []
 for k in range(3):
-    r = Part("Device", "R", f"RE{k}", "220", X_RE, row(29 + k), rot=90)
-    r.place_ref(-2.54, -1.905, hide_value=True)
-    path(r.p(2), J3.p(HDR[24 + k]))
-    re_.append(r)
+    ref, u, pb, pz = rpack_unit(24 + k)
+    r = Part("kz80", "R_Pack08_Split", ref, "180", X_RE, row(29 + k), rot=90, unit=u, sym=RPACK)
+    r.place_ref(-2.54, -1.905, hide_value=k != 0)
+    RN_USED.setdefault(ref, set()).add(u)
+    path(r.p(pz), J3.p(HDR[24 + k]))
+    re_.append((r, pb))
 s0, s1, s2 = U2.p("9"), U2.p("7"), U2.p("6")
-path(s0, re_[0].p(1))
-path(s1, (129.54, s1[1]), (129.54, re_[1].p(1)[1]), re_[1].p(1))
-path(s2, (127.0, s2[1]), (127.0, re_[2].p(1)[1]), re_[2].p(1))
+path(s0, re_[0][0].p(re_[0][1]))
+path(s1, (129.54, s1[1]), (129.54, re_[1][0].p(re_[1][1])[1]), re_[1][0].p(re_[1][1]))
+path(s2, (127.0, s2[1]), (127.0, re_[2][0].p(re_[2][1])[1]), re_[2][0].p(re_[2][1]))
+# unused resistors of RN4: placed, both ends no-connect
+for i, u in enumerate(sorted(set(range(1, 9)) - RN_USED["RN4"])):
+    r = Part("kz80", "R_Pack08_Split", "RN4", "180", 160.02 + 10.16 * i, 254.0, rot=90, unit=u, sym=RPACK)
+    r.place_ref(-2.54, -1.905, hide_value=True)
+    nc(r, str(u))
+    nc(r, str(17 - u))
+text("RN4 の未使用素子", 157.48, 248.92, 1.27)
 
 # ---- U1: 74HC32 (pin assignment as in doc/hardware.md)
 X_U1 = 73.66
@@ -472,18 +558,21 @@ for i, (ref, note) in enumerate((("C1", "U1"), ("C2", "U2"), ("C3", "U3"))):
     pwr_pin(c, 2, "GND")
 for i, net in enumerate(("+5V", "GND")):
     PWR["f"] += 1
-    f = Part("power", "PWR_FLAG", f"#FLG{PWR['f']:02d}", "PWR_FLAG", 300.0 + 12.7 * i, 233.68)
+    f = Part("power", "PWR_FLAG", f"#FLG{PWR['f']:02d}", "PWR_FLAG", 299.72 + 12.7 * i, 233.68)
     f.place_ref(0, 0, vdx=-1.27, vdy=-3.81)
     path(f.p(1), (f.p(1)[0], 236.22))
     power(net, (f.p(1)[0], 236.22), (0, 1) if net == "GND" else (0, 1))
 
 # ---- PiZero header: 5V (D1), 3V3 (unused), GND
 X_R3 = J3.p(2)[0]
-D1 = Part("Device", "D_Schottky", "D1", "SS14", 195.58, row(0),
-          fields={"Note": "単体運用時のみ実装 / DNP during development"})
+D1 = Part("Device", "D_Schottky", "D1", "1N5819", 195.58, row(0))
 D1.place_ref(-2.54, -3.81, vdx=-2.54, vdy=3.81)
 path(J3.p(4), J3.p(2), D1.p(1))
-pwr_pin(D1, 2, "+5V", 2.54)
+# JP2: bus 5V -> PiZero.  Short = PiZero powered from the bus (unplug USB), open = USB power
+JP2 = Part("Jumper", "Jumper_2_Open", "JP2", "PWR", 207.01, row(0))
+JP2.place_ref(-2.54, -3.81, vdx=-1.27, vdy=3.81)
+path(D1.p(2), JP2.p(1))
+pwr_pin(JP2, 2, "+5V", 2.54)
 nc(J3, 1)
 nc(J3, 17)
 gnd_pins = (6, 9, 14, 20, 25, 30, 34, 39)
@@ -492,6 +581,11 @@ for a_, b_ in zip(gnd_pins, gnd_pins[1:]):
 last = J3.p(39)
 path(last, (last[0], last[1] + 2.54))
 power("GND", (last[0], last[1] + 2.54), (0, 1))
+
+# ---- mounting holes (same positions as KZ80-TMS9918A)
+for i in range(4):
+    h = Part("Mechanical", "MountingHole", f"H{i + 1}", "M3", 256.54 + 12.7 * i, 254.0)
+    h.place_ref(-2.54, -5.08, vdx=-1.27, vdy=5.08)
 
 # ---- junction dots where three or more things meet
 cnt = {}
@@ -513,12 +607,16 @@ text("KZ80 MSX VDP + メモリ for RP2350-PiZero", 220.98, 22.86, 3, True)
 text("doc/hardware.md の配線表に準拠。線が交差しているだけの所（● がない所）はつながっていません。",
      220.98, 29.21, 1.8)
 text("J1: ピン番号 = SBC8080 バスのピン番号（信号順に並べ替えて描画）。\n"
-     "+5V はバスの電源ピンから供給（J1 には未割り当て、実機で確認して接続）。", 220.98, 50.8, 1.6)
-text("J2: KZ80-MSXCTRG の J3（1=SLT0#, 3=SLT3#。ピン配置は実機で要確認）。", 220.98, 63.5, 1.6)
-text("J3: RP2350-PiZero の40ピンヘッダ。ピン番号 = ヘッダのピン番号（GPIO 順に並べ替えて描画）。\n"
+     "1, 3 = VCC（+5V）、2, 4 = GND（KZ80-CPUB の回路図より）。", 220.98, 50.8, 1.6)
+text("J2: KZ80-MSXCTRG の J3 へ配線（1=SLT0#, 3=SLT3#。REV2.1 の回路図で確認済み）。", 220.98, 63.5, 1.6)
+text("J3: 40ピン IDC ボックスヘッダ。RP2350-PiZero の40ピンヘッダとフラットケーブルで接続。\n"
+     "ピン番号 = PiZero のヘッダのピン番号（GPIO 順に並べ替えて描画）。\n"
      "1, 17 = 3V3（未使用） / 2, 4 = 5V（USB-C の VBUS と直結）。", 220.98, 73.66, 1.6)
-text("D1: 単体運用時のみ実装（このとき USB は抜く）。\n"
-     "開発中は実装しない（PiZero は USB 給電、バスとは GND のみ共通）。", 220.98, 88.9, 1.6)
+text("JP1: INT の切り離し用。段階2（KZ80-TMS9918A を付けたまま）では開放、\n"
+     "段階3以降は短絡。", 220.98, 140.97, 1.6)
+text("JP2（D1 と直列）: PiZero の電源の切り替え。D1 は常に実装。\n"
+     "短絡 = バスから給電（単体運用。このとき USB は抜く）。\n"
+     "開放 = USB から給電（開発中。バスとは GND のみ共通）。", 220.98, 86.36, 1.6)
 text("74HC148 出力コード (EV2 EV1 EV0 = GP26 GP25 GP24)\n"
      "RAMWR#=010  IOW#=011  RAMRD#=100  ROMRD#=101  IOR#=110  なし=111\n"
      "I0 は有効時も 111 になるため未使用（+5V）。", 220.98, 104.14, 1.6)
@@ -534,9 +632,10 @@ for lib_id, sym in used_libs.items():
     lib_nodes.append([sym[0], Q(lib_id)] + sym[2:])
 
 title = ["title_block", ["title", Q("KZ80 MSX VDP + Memory for RP2350-PiZero")],
-         ["date", Q("2026-12-03")], ["rev", Q("3")],
-         ["comment", "1", Q("Replaces KZ80-TMS9918A and KZ80-MSXMEM")],
-         ["comment", "2", Q("INT level shift: 74HCT125")]]
+         ["date", Q("2026-12-06")], ["rev", Q("4")],
+         ["comment", "1", Q("Replaces KZ80-TMS9918A (KZ80-MSXMEM optional: debug stages 4/5)")],
+         ["comment", "2", Q("INT level shift: 74HCT125")],
+         ["comment", "3", Q("PCB: kz80_msx_pizero.kicad_pcb (100 x 75 mm, KZ80 board size)")]]
 doc = ["kicad_sch", ["version", "20211123"], ["generator", "eeschema"], ["uuid", ROOT],
        ["paper", Q("A3")], title, ["lib_symbols"] + lib_nodes] + items + \
       [["sheet_instances", ["path", Q("/"), ["page", Q("1")]]],

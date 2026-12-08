@@ -62,33 +62,43 @@ SCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kz80_msx_pizero.
 HDR = {0: 27, 1: 28, 2: 3, 3: 5, 4: 8, 5: 10, 6: 31, 7: 26, 8: 24, 9: 32, 10: 23,
        11: 19, 12: 21, 13: 33, 14: 7, 15: 29, 16: 36, 17: 11, 18: 12, 19: 35,
        20: 38, 21: 40, 22: 15, 23: 16, 24: 18, 25: 22, 26: 37, 27: 13}
+def rn(k):
+    """Signal k (0-23 = D0-D7, A0-A15; 24-26 = EV0-EV2) -> (bus-side pin, PiZero-side pin) of
+    the resistor network: RN1..RN4, unit u = 8 - k % 8, pins u and 17 - u (DIP-16, isolated)."""
+    ref, u = f"RN{k // 8 + 1}", 8 - k % 8
+    return f"{ref}.{u}", f"{ref}.{17 - u}"
+
+
 EXP = []
 for i in range(8):
-    EXP.append({f"J1.{9 + i}", f"RD{i}.1"})
-    EXP.append({f"RD{i}.2", f"J3.{HDR[i]}"})
+    EXP.append({f"J1.{9 + i}", rn(i)[0]})
+    EXP.append({rn(i)[1], f"J3.{HDR[i]}"})
 for i in range(16):
-    s = {f"J1.{25 + i}", f"RA{i}.1"}
+    s = {f"J1.{25 + i}", rn(8 + i)[0]}
     if i == 15:
         s.add("U1.2")
     EXP.append(s)
-    EXP.append({f"RA{i}.2", f"J3.{HDR[8 + i]}"})
+    EXP.append({rn(8 + i)[1], f"J3.{HDR[8 + i]}"})
 for i, up in enumerate(("9", "7", "6")):
-    EXP.append({f"U2.{up}", f"RE{i}.1"})
-    EXP.append({f"RE{i}.2", f"J3.{HDR[24 + i]}"})
+    EXP.append({f"U2.{up}", rn(24 + i)[0]})
+    EXP.append({rn(24 + i)[1], f"J3.{HDR[24 + i]}"})
 EXP += [
-    {"J3.13", "U3.2"}, {"J1.23", "U3.3"},
+    {"J3.13", "U3.2"}, {"J1.23", "JP1.1"}, {"JP1.2", "U3.3"},
     {"J1.17", "U2.11"}, {"J1.18", "U1.5", "U1.10"}, {"J1.19", "U2.1"}, {"J1.20", "U1.13"},
     {"J2.1", "U1.1"}, {"J2.3", "U1.9", "U1.12"},
     {"U1.3", "U1.4"}, {"U1.6", "U2.12"}, {"U1.8", "U2.13"}, {"U1.11", "U2.2"},
-    {"U1.14", "U2.16", "U2.10", "U2.3", "U2.4", "U3.14", "C1.1", "C2.1", "C3.1", "D1.2", "#FLG01.1"},
+    {"J1.1", "J1.3", "U1.14", "U2.16", "U2.10", "U2.3", "U2.4", "U3.14", "C1.1", "C2.1", "C3.1", "JP2.2",
+     "#FLG01.1"},
+    {"D1.2", "JP2.1"},
     {"J1.2", "J1.4", "U1.7", "U2.8", "U2.5", "C1.2", "C2.2", "C3.2", "#FLG02.1",
      "U3.7", "U3.1", "U3.4", "U3.5", "U3.10", "U3.9", "U3.13", "U3.12"}
     | {f"J3.{p}" for p in (6, 9, 14, 20, 25, 30, 34, 39)},
     {"J3.2", "J3.4", "D1.1"},
 ]
-EXP_NC = {f"J1.{p}" for p in (1, 3, 5, 6, 7, 8, 21, 22, 24)} | \
+EXP_NC = {f"J1.{p}" for p in (5, 6, 7, 8, 21, 22, 24)} | \
          {"J3.1", "J3.17", "J2.2", "J2.4", "J2.5", "U2.14", "U2.15",
-          "U3.6", "U3.8", "U3.11"}
+          "U3.6", "U3.8", "U3.11"} | \
+         {f"RN4.{p}" for u in range(1, 6) for p in (u, 17 - u)}
 
 # ---------------------------------------------------------------- read
 doc = parse(open(SCH, encoding="utf-8").read())
@@ -278,4 +288,28 @@ for e in geo_err:
 print("wires:", len(segs), "crossings (not connected):", crossings, "labels:", len(labels))
 print("nets:", len(got_sets), "expected:", len(exp_sets), "no-connect:", len(nc_pins))
 print("OK" if ok else "FAILED")
+
+# ---------------------------------------------------------------- netlist out
+# python3 check_kicad_sch.py --netlist out.json  -> used by gen_kicad_pcb.py
+if "--netlist" in sys.argv and ok:
+    import json
+    names = {}
+    for g in got_sets:
+        root = f(("pin", next(iter(g))))
+        names[g] = next((net for net in ("+5V", "GND")
+                         if ("net", net) in parent and f(("net", net)) == root), None)
+    parts = {}
+    for s in find(doc, "symbol"):
+        ref = [p for p in find(s, "property") if p[1] == "Reference"][0][2]
+        if ref.startswith("#"):
+            continue
+        val = [p for p in find(s, "property") if p[1] == "Value"][0][2]
+        fp = [p for p in find(s, "property") if p[1] == "Footprint"][0][2]
+        parts[ref] = {"value": str(val), "footprint": str(fp)}
+    out = {"parts": parts,
+           "nets": [{"name": names[g], "pins": sorted(p for p in g if not p.startswith("#"))}
+                    for g in got_sets]}
+    with open(sys.argv[sys.argv.index("--netlist") + 1], "w", encoding="utf-8") as fo:
+        json.dump(out, fo, ensure_ascii=False, indent=1)
+    print("netlist written")
 sys.exit(0 if ok else 1)

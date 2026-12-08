@@ -16,8 +16,8 @@ pico_sdk_init()
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
-set(KZ80_STAGE 2 CACHE STRING
-    "Bring-up stage: 2=monitor only, 3=VDP, 4=VDP+ROM, 5=VDP+ROM+RAM")
+set(KZ80_STAGE 3 CACHE STRING
+    "Stage: 3=VDP (release), 2=monitor only, 4=VDP+ROM, 5=VDP+ROM+RAM (debug)")
 set(KZ80_ROM_FILE "" CACHE FILEPATH
     "32KB MSX BIOS+BASIC image for slot 0 (empty = no ROM in this build)")
 option(KZ80_INT_ACTIVE_LOW "Drive INT active low instead of active high" OFF)

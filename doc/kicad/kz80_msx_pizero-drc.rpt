@@ -1,0 +1,14 @@
+** Drc report for kz80_msx_pizero.kicad_pcb **
+** Created on 2026-12-07T01:22:17+0900 **
+** Report includes: Errors, Warnings **
+
+** Found 1 DRC violations **
+[lib_footprint_mismatch]: Footprint 'PinHeader_2x20_P2.54mm_Horizontal' does not match copy in library 'Connector_PinHeader_2.54mm'.
+    Local override; warning
+    @(126.7250 mm, 62.6250 mm): Footprint J1
+
+** Found 0 unconnected pads **
+
+** Found 0 Footprint errors **
+
+** End of Report **

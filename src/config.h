@@ -57,13 +57,14 @@ enum {
 // 640x480p60 needs a 252 MHz bit clock == system clock.
 #define KZ80_SYS_CLK_KHZ     252000
 
-// Bring-up stage selected at build time (CMake KZ80_STAGE).
+// Stage selected at build time (CMake KZ80_STAGE). 3 is the release build;
+// 4 and 5 replace KZ80-MSXMEM and are kept as debug options.
 //   2 = monitor only (nothing is driven on the bus, HDMI shows colour bars)
 //   3 = VDP           (remove the KZ80-TMS9918A board)
 //   4 = VDP + ROM     (also remove the 28C256 from KZ80-MSXMEM)
 //   5 = VDP + ROM + RAM (remove KZ80-MSXMEM)
 #ifndef KZ80_STAGE
-#define KZ80_STAGE 2
+#define KZ80_STAGE 3
 #endif
 
 #ifndef KZ80_INT_ACTIVE_LOW

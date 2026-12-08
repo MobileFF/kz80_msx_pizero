@@ -18,3 +18,7 @@ firmware/*_stage5.uf2
 
 # Third-party reference material
 調査用/
+
+# Local tooling output
+__pycache__/
+logs/
