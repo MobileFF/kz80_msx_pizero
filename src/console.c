@@ -13,6 +13,7 @@
  *          stage 6: the whole slot 3 (mapper RAM, SUB ROM, FFFFh, FCh-FFh)
  *   x      reset VDP
  *   c      clear counters
+ *   T / t  stage 6: load the mapper test at C000h / show its result
  *
  * SPDX-License-Identifier: MIT
  */
@@ -80,7 +81,54 @@ static const char *const help_text[] = {
     "  l: bus log off -> I/O -> all     x: reset VDP\r\n",
     "  v: toggle VDP   R/r: ROM on/off   A/a: RAM on/off\r\n",
     "  (remove the original chip/board before enabling ROM/RAM/VDP!)\r\n",
+#if KZ80_MSX2_MEM
+    "  T: load mapper test at C000h (MSX: DEFUSR=&HC000:A=USR(0))  t: result\r\n",
+#endif
 };
+
+#if KZ80_MSX2_MEM
+// Mapper test of doc/msx2.md, loaded straight into the RAM that the CPU sees
+// at C000h (page 3), so it need not be typed in. On the MSX:
+//   DEFUSR=&HC000:A=USR(0):PRINT PEEK(&HC0F0)
+// It switches page 2 through segments 0-7, checks that each one keeps its
+// own byte at BFF0h (saved in C100h-C107h and put back), restores segment 1
+// and stores the number of good segments at C0F0h.
+static const uint8_t mapper_test[] = {
+    0xF3,0x06,0x00,0x21,0x00,0xC1,0x78,0xD3,0xFE,0x3A,0xF0,0xBF,0x77,0x23,0x78,0x32,
+    0xF0,0xBF,0x04,0x78,0xFE,0x08,0x20,0xEE,0x06,0x00,0x0E,0x00,0x21,0x00,0xC1,0x78,
+    0xD3,0xFE,0x3A,0xF0,0xBF,0xB8,0x20,0x01,0x0C,0x7E,0x32,0xF0,0xBF,0x23,0x04,0x78,
+    0xFE,0x08,0x20,0xEB,0x3E,0x01,0xD3,0xFE,0x79,0x32,0xF0,0xC0,0xFB,0xC9,
+};
+#define TEST_RESULT     0x00f0u         // C0F0h, offset in page 3
+#define TEST_NOT_RUN    0xeeu
+
+static void mapper_test_load(void) {
+    uint8_t *p = g_slot3.wr[3];
+    if (!g_state.ram_en || !p) {
+        con_puts("\r\npage 3 is not slot 3-0 RAM\r\n");
+        return;
+    }
+    memcpy(p, mapper_test, sizeof mapper_test);
+    p[TEST_RESULT] = TEST_NOT_RUN;
+    con_puts("\r\nmapper test loaded at C000h\r\n"
+             "MSX: DEFUSR=&HC000:A=USR(0):PRINT PEEK(&HC0F0)\r\n");
+}
+
+static void mapper_test_result(void) {
+    const uint8_t *p = g_slot3.rd[3];
+    if (!p) {
+        con_puts("\r\npage 3 is not slot 3-0 RAM\r\n");
+        return;
+    }
+    uint32_t v = p[TEST_RESULT];
+    if (v == TEST_NOT_RUN || memcmp(p, mapper_test, sizeof mapper_test) != 0)
+        con_puts("\r\nmapper test: not run (press T, then run it on the MSX)\r\n");
+    else
+        con_printf("\r\nmapper test: %lu of 8 segments OK%s  FE=%02X\r\n",
+                   (unsigned long)v, v == 8 ? "" : " ** NG **",
+                   (unsigned)mapper_read(0xfe));
+}
+#endif
 
 static bool report_step(void) {
     char buf[160];
@@ -207,6 +255,10 @@ static void command(int c) {
         int_update();
         con_puts("\r\nVDP reset\r\n");
         break;
+#if KZ80_MSX2_MEM
+    case 'T': mapper_test_load(); break;
+    case 't': mapper_test_result(); break;
+#endif
     case 'c':
         for (int i = 0; i < 8; ++i)
             g_state.count[i] = 0;
