@@ -232,7 +232,9 @@ void __not_in_flash_func(bus_run)(void) {
         log_event(ev, addr, d);
 #if KZ80_MSX2_MEM
         // CPU reset: opcode fetches from 0000h then 0001h in slot 0
-        // (DI; JP ...). Handled after the cycle, so it costs no bus time.
+        // (DI; JP ...). Handled after the cycle; the next access (the JP
+        // operand at 0002h) starts about 1us later, so slot3_reset() must
+        // stay a few dozen instructions.
         if (ev == EV_ROMRD && addr == 1 && prev == (EV_ROMRD << 16))
             slot3_reset();
         prev = (ev << 16) | addr;

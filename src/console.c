@@ -28,6 +28,12 @@
 #include "msx2.h"
 
 static bool was_connected;
+static uint32_t connect_us;
+
+// A terminal that is still in local-echo mode when it opens the port sends
+// the help text straight back; ignore input for a moment after connecting
+// so that it does not run as commands (r, a, ...).
+#define CONNECT_QUIET_US 500000u
 
 void console_init(void) {
     tud_init(0);
@@ -217,8 +223,10 @@ void console_poll(void) {
     tud_task();
 
     bool conn = tud_cdc_connected();
-    if (conn && !was_connected)
+    if (conn && !was_connected) {
         start_report(REP_HELP);
+        connect_us = time_us_32();
+    }
     was_connected = conn;
 
     if (!conn) {
@@ -228,7 +236,7 @@ void console_poll(void) {
 
     if (tud_cdc_available()) {
         int c = tud_cdc_read_char();
-        if (c >= 0)
+        if (c >= 0 && time_us_32() - connect_us >= CONNECT_QUIET_US)
             command(c);
     }
 

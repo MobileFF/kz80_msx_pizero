@@ -23,6 +23,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include "config.h"
 
 #ifndef KZ80_MAPPER_KB
@@ -40,11 +41,15 @@
 // --------------------------------------------------------------------------
 // Slot 3
 // --------------------------------------------------------------------------
+// Everything here may run on core0 between two bus cycles (a CPU reset is
+// handled between the opcode fetch at 0001h and the operand read at 0002h,
+// about 1us), so the updates are short straight-line code without loops.
 typedef struct {
     volatile uint8_t ssl;           // secondary slot register (FFFFh)
     volatile uint8_t map[4];        // mapper segment registers (FCh-FFh)
     const uint8_t *volatile rd[4];  // page -> 16KB to read, NULL = FFh
     uint8_t *volatile wr[4];        // page -> 16KB to write, NULL = ignore
+    const uint8_t *sub[4];          // page -> SUB ROM (3-1), NULL = empty
     volatile uint32_t resets;       // CPU resets seen (see slot3_reset)
 } slot3_t;
 
@@ -56,20 +61,55 @@ extern const uint8_t sub_rom_end[];
 static inline uint32_t sub_rom_size(void) { return (uint32_t)(sub_rom_end - sub_rom); }
 
 void slot3_init(void);
-void slot3_update(void);            // rebuild rd[]/wr[] after ssl/map change
-void slot3_reset(void);             // CPU reset: ssl = 0, map = 3,2,1,0
 
-static inline uint32_t slot3_read(uint32_t addr) {
+#define SLOT3_INLINE static inline __attribute__((always_inline))
+
+// Point page p at subslot `sub` (0..3) of slot 3.
+SLOT3_INLINE void slot3_page(uint32_t p, uint32_t sub) {
+    if (sub == 0) {
+        uint8_t *m = g_mapper_ram + (g_slot3.map[p] & MAPPER_MASK) * PAGE_SIZE;
+        g_slot3.rd[p] = m;
+        g_slot3.wr[p] = m;
+    } else {
+        g_slot3.rd[p] = (sub == 1) ? g_slot3.sub[p] : NULL;
+        g_slot3.wr[p] = NULL;
+    }
+}
+
+// Rebuild rd[]/wr[] after a write to FFFFh.
+SLOT3_INLINE void slot3_select(uint32_t ssl) {
+    slot3_page(0, ssl & 3);
+    slot3_page(1, (ssl >> 2) & 3);
+    slot3_page(2, (ssl >> 4) & 3);
+    slot3_page(3, (ssl >> 6) & 3);
+}
+
+// The PiZero does not see the RES line. A CPU reset is recognised by its
+// first two opcode fetches (slot 0, 0000h then 0001h); then the slot 3
+// registers go back to their power-on state like real hardware: FFFFh = 0
+// (all pages 3-0) and segments 3, 2, 1, 0.
+SLOT3_INLINE void slot3_reset(void) {
+    g_slot3.ssl = 0;
+    for (uint32_t p = 0; p < 4; ++p) {          // unrolled: constants only
+        uint8_t *m = g_mapper_ram + (3 - p) * PAGE_SIZE;
+        g_slot3.map[p] = (uint8_t)(3 - p);
+        g_slot3.rd[p] = m;
+        g_slot3.wr[p] = m;
+    }
+    g_slot3.resets++;
+}
+
+SLOT3_INLINE uint32_t slot3_read(uint32_t addr) {
     if (addr == 0xffffu)
         return (~g_slot3.ssl) & 0xffu;  // reads back inverted
     const uint8_t *p = g_slot3.rd[addr >> 14];
     return p ? p[addr & PAGE_MASK] : 0xffu;
 }
 
-static inline void slot3_write(uint32_t addr, uint32_t d) {
+SLOT3_INLINE void slot3_write(uint32_t addr, uint32_t d) {
     if (addr == 0xffffu) {
         g_slot3.ssl = (uint8_t)d;
-        slot3_update();
+        slot3_select(d);
         return;
     }
     uint8_t *p = g_slot3.wr[addr >> 14];
@@ -84,9 +124,11 @@ static inline uint32_t mapper_read(uint32_t port) {
     return (g_slot3.map[port & 3] | (uint8_t)~MAPPER_MASK) & 0xffu;
 }
 
-static inline void mapper_write(uint32_t port, uint32_t d) {
-    g_slot3.map[port & 3] = (uint8_t)d;
-    slot3_update();
+SLOT3_INLINE void mapper_write(uint32_t port, uint32_t d) {
+    uint32_t p = port & 3;
+    g_slot3.map[p] = (uint8_t)d;
+    if (((g_slot3.ssl >> (2 * p)) & 3) == 0)    // page p shows 3-0
+        slot3_page(p, 0);
 }
 
 // --------------------------------------------------------------------------

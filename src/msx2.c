@@ -16,44 +16,11 @@ rtc_t g_rtc;
 // --------------------------------------------------------------------------
 // Slot 3
 // --------------------------------------------------------------------------
-void __not_in_flash_func(slot3_update)(void) {
-    uint32_t ssl = g_slot3.ssl;
-    uint32_t sub_size = sub_rom_size();
-    for (uint32_t p = 0; p < 4; ++p) {
-        const uint8_t *rd = NULL;
-        uint8_t *wr = NULL;
-        switch ((ssl >> (2 * p)) & 3) {
-        case 0:                                     // 3-0: mapper RAM
-            wr = g_mapper_ram + (g_slot3.map[p] & MAPPER_MASK) * PAGE_SIZE;
-            rd = wr;
-            break;
-        case 1:                                     // 3-1: SUB ROM
-            if ((p + 1) * PAGE_SIZE <= sub_size)
-                rd = sub_rom + p * PAGE_SIZE;
-            break;
-        default:                                    // 3-2, 3-3: empty
-            break;
-        }
-        g_slot3.rd[p] = rd;
-        g_slot3.wr[p] = wr;
-    }
-}
-
-// The PiZero does not see the RES line. A CPU reset is recognised by its
-// first two opcode fetches (slot 0, 0000h then 0001h); then the slot 3
-// registers go back to their power-on state like real hardware. The MSX2
-// BIOS sets them up again anyway; this mainly matters for the MSX1 BIOS,
-// which never touches the mapper.
-void __not_in_flash_func(slot3_reset)(void) {
-    g_slot3.ssl = 0;
-    for (uint32_t p = 0; p < 4; ++p)
-        g_slot3.map[p] = (uint8_t)(3 - p);
-    slot3_update();
-    g_slot3.resets++;
-}
-
 void slot3_init(void) {
     memset(g_mapper_ram, 0, sizeof g_mapper_ram);
+    uint32_t sub_size = sub_rom_size();
+    for (uint32_t p = 0; p < 4; ++p)
+        g_slot3.sub[p] = ((p + 1) * PAGE_SIZE <= sub_size) ? sub_rom + p * PAGE_SIZE : NULL;
     slot3_reset();
     g_slot3.resets = 0;
 }
@@ -90,7 +57,7 @@ static inline void set_bcd(uint8_t *r, int i, uint32_t v) {
     r[i + 1] = (uint8_t)(v / 10);
 }
 
-static uint32_t days_in_month(uint32_t month, bool leap) {
+static uint32_t __not_in_flash_func(days_in_month)(uint32_t month, bool leap) {
     static const uint8_t days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     if (month < 1 || month > 12)
         return 31;
@@ -98,7 +65,7 @@ static uint32_t days_in_month(uint32_t month, bool leap) {
 }
 
 // Count one second, carrying through to the year like the chip does.
-static void rtc_tick(void) {
+static void __not_in_flash_func(rtc_tick)(void) {
     uint32_t seq = g_rtc.writes;
     uint8_t t[13];
     for (int i = 0; i < 13; ++i)
@@ -184,7 +151,7 @@ void rtc_init(void) {
     next_tick_us = time_us_32() + 1000000u;
 }
 
-void rtc_poll(void) {
+void __not_in_flash_func(rtc_poll)(void) {
     uint32_t now = time_us_32();
     if (g_rtc.divider_reset) {
         g_rtc.divider_reset = false;
