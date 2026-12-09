@@ -16,6 +16,7 @@ fp-info-cache
 firmware/*_stage4*.uf2
 firmware/*_stage5*.uf2
 firmware/*_stage6*.uf2
+firmware/*_stage7*.uf2
 
 # Third-party reference material
 調査用/

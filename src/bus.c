@@ -2,7 +2,7 @@
  * core0: SBC8080 bus responder (ROM 32KB in slot 0, RAM 64KB in slot 3,
  * TMS9918A at I/O $98/$99). Stage 6 replaces the plain slot 3 RAM with the
  * MSX2 memory map (expanded slot 3, memory mapper) and adds the clock chip;
- * see msx2.h.
+ * see msx2.h. Stage 7 replaces the TMS9918A with the V9938 (v9938.h).
  *
  * Runs from RAM with interrupts disabled and polls SIO GPIO_IN. The slot
  * decoding and the read/write/IO distinction are done outside by a 74HC32
@@ -15,10 +15,14 @@
 #include "hardware/gpio.h"
 #include "hardware/structs/sio.h"
 #include "hardware/sync.h"
+#include "hardware/structs/timer.h"
 
 #include "config.h"
 #include "shared.h"
 #include "msx2.h"
+#if KZ80_V9938
+#include "v9938.h"
+#endif
 
 #if !KZ80_MSX2_MEM
 uint8_t g_ram[65536];
@@ -37,15 +41,36 @@ void int_init(void) {
     int_lock = spin_lock_init(spin_lock_claim_unused(true));
 }
 
-void __not_in_flash_func(int_update)(void) {
-    uint32_t save = spin_lock_blocking(int_lock);
+uint32_t __not_in_flash_func(int_lock_acquire)(void) {
+    return spin_lock_blocking(int_lock);
+}
+
+void __not_in_flash_func(int_lock_release)(uint32_t save) {
+    spin_unlock(int_lock, save);
+}
+
+// Drive the INT pin from the VDP flags. The INT spinlock must be held.
+static inline __attribute__((always_inline)) void pin_update(void) {
+#if KZ80_V9938
+    bool on = g_state.vdp_en && v9938_int_active();
+#else
     bool on = g_state.vdp_en &&
               (vrEmuTms9918StatusPeek(g_vdp) & 0x80) &&
               (vrEmuTms9918RegValue(g_vdp, TMS_REG_1) & 0x20);
+#endif
     if (on ^ KZ80_INT_ACTIVE_LOW)
         sio_hw->gpio_set = 1u << PIN_INT;
     else
         sio_hw->gpio_clr = 1u << PIN_INT;
+}
+
+void __not_in_flash_func(int_pin_update)(void) {
+    pin_update();
+}
+
+void __not_in_flash_func(int_update)(void) {
+    uint32_t save = spin_lock_blocking(int_lock);
+    pin_update();
     spin_unlock(int_lock, save);
 }
 
@@ -125,7 +150,9 @@ void __not_in_flash_func(bus_run)(void) {
 #else
     uint8_t *ram = g_ram;
 #endif
+#if !KZ80_V9938
     VrEmuTms9918 *vdp = g_vdp;
+#endif
 
     // core0 does nothing but this loop from now on.
     (void)save_and_disable_interrupts();
@@ -174,12 +201,27 @@ void __not_in_flash_func(bus_run)(void) {
 #endif
             if (!g_state.vdp_en || !VDP_PORT_MATCH(addr & 0xff))
                 goto passive;
+#if KZ80_V9938
+            if ((addr & 3) == 0) {
+                d = v9938_read_data();
+            } else if ((addr & 3) == 1) {
+                // HR: about the last quarter of each 64us line
+                bool hr = (timer_hw->timerawl & 63u) >= 48u;
+                uint32_t save = spin_lock_blocking(int_lock);
+                d = v9938_read_status(hr);  // may release INT
+                pin_update();
+                spin_unlock(int_lock, save);
+            } else {
+                goto passive;           // 9Ah, 9Bh are write only
+            }
+#else
             if (addr & 1) {
                 d = vrEmuTms9918ReadStatus(vdp);
                 int_update();           // reading status releases INT
             } else {
                 d = vrEmuTms9918ReadData(vdp);
             }
+#endif
             goto drive;
 
         case EV_RAMWR:
@@ -195,12 +237,31 @@ void __not_in_flash_func(bus_run)(void) {
         case EV_IOW:
             d = g & DATA_MASK;
             if (g_state.vdp_en && VDP_PORT_MATCH(addr & 0xff)) {
+#if KZ80_V9938
+                switch (addr & 3) {
+                case 0:
+                    v9938_write_data(d);
+                    break;
+                case 1:
+                    v9938_write_ctrl(d);
+                    int_update();       // IE0/IE1 may have changed
+                    break;
+                case 2:
+                    v9938_write_palette(d);
+                    break;
+                default:
+                    v9938_write_indirect(d);
+                    int_update();
+                    break;
+                }
+#else
                 if (addr & 1) {
                     vrEmuTms9918WriteAddr(vdp, (uint8_t)d);
                     int_update();       // R1 IE may have changed
                 } else {
                     vrEmuTms9918WriteData(vdp, (uint8_t)d);
                 }
+#endif
             }
 #if KZ80_MSX2_MEM
             else if (MAPPER_PORT_MATCH(addr & 0xff)) {
@@ -235,8 +296,12 @@ void __not_in_flash_func(bus_run)(void) {
         // (DI; JP ...). Handled after the cycle; the next access (the JP
         // operand at 0002h) starts about 1us later, so slot3_reset() must
         // stay a few dozen instructions.
-        if (ev == EV_ROMRD && addr == 1 && prev == (EV_ROMRD << 16))
+        if (ev == EV_ROMRD && addr == 1 && prev == (EV_ROMRD << 16)) {
             slot3_reset();
+#if KZ80_V9938
+            g_v9938.reset_req = true;   // the VDP is reset with the CPU
+#endif
+        }
         prev = (ev << 16) | addr;
 #endif
         continue;

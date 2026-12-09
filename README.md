@@ -44,6 +44,7 @@ export PICO_SDK_PATH=/path/to/pico-sdk
 ./build.sh 4 path/to/msx.rom    # 段階4: VDP + ROM（デバッグ用）
 ./build.sh 5 path/to/msx.rom    # 段階5: VDP + ROM + RAM（デバッグ用）
 ./build.sh 6 path/to/main.rom [path/to/sub.rom]   # 段階6: MSX2 のメモリ配置の試作（開発中）
+./build.sh 7 path/to/main.rom [path/to/sub.rom]   # 段階7: 段階6 + V9938（開発中）
 ```
 
 - 出力は `firmware/kz80_msx_pizero_stage<N>.uf2`。**正式版は `kz80_msx_pizero_stage3.uf2`** です。段階2・3はビルド済みのもの（実機で確認したもの）を同梱しています。段階4・5は ROM イメージを含むため、配布していません。
@@ -73,7 +74,8 @@ ROM や RAM を PiZero から出すと、MSXMEM 側の故障の切り分けや�
 |---|---|---|---|
 | 4 | stage4 | MSXMEM の 28C256 | ROM を PiZero から出す |
 | 5 | stage5 | KZ80-MSXMEM | ROM と RAM を PiZero から出す |
-| 6 | stage6 | KZ80-MSXMEM | MSX2 のメモリ配置（スロット3の拡張、マッパー、時計 IC）を PiZero から出す。**開発中・実機未確認**。[doc/msx2.md](doc/msx2.md) 参照 |
+| 6 | stage6 | KZ80-MSXMEM | MSX2 のメモリ配置（スロット3の拡張、マッパー、時計 IC）を PiZero から出す。**開発中**（MSX1 の BIOS で動作確認済み）。[doc/msx2.md](doc/msx2.md) 参照 |
+| 7 | stage7 | KZ80-MSXMEM | 段階6 の VDP を V9938（クリーンルーム実装）に置き換える。今は SCREEN 0〜3 相当まで。**開発中・実機未確認**。[doc/msx2.md](doc/msx2.md) 参照 |
 
 - コンソールの `R`/`r`、`A`/`a` でも切り替えられますが、**切り替えるのは対応するチップや基板を外しているときだけ**にしてください。
 

@@ -1,5 +1,5 @@
 /*
- * core1: TMS9918A rendering + DVI output on the RP2350-PiZero mini-HDMI
+ * core1: TMS9918A (stage 7: V9938) rendering + DVI output on the RP2350-PiZero mini-HDMI
  * (GPIO32-39, PIO + DMA via libdvi), plus the USB console in idle time.
  *
  * 640x480p60. libdvi repeats every TMDS line twice, so we produce 240
@@ -25,6 +25,9 @@
 #include "config.h"
 #include "shared.h"
 #include "msx2.h"
+#if KZ80_V9938
+#include "v9938.h"
+#endif
 
 #define LINE_WORDS      320             // 640 px / 2 symbols per word
 #define LOGICAL_LINES   240
@@ -57,7 +60,7 @@ static const uint32_t tms_rgb[16] = {
 // lut[lane][colour]: lane 0 = blue, 1 = green, 2 = red
 static uint32_t lut[3][16];
 
-static uint8_t pix[TMS9918_PIXELS_X];
+static uint8_t pix[256];
 
 static void build_lut(void) {
     for (int c = 0; c < 16; ++c) {
@@ -67,6 +70,24 @@ static void build_lut(void) {
         lut[2][c] = tmds_pair_table[(rgb >> 18) & 0x3f];         // R
     }
 }
+
+#if KZ80_V9938
+// V9938 palette entry (3 bits per channel) -> TMDS words. 0-7 -> 0-63.
+static void __not_in_flash_func(update_palette)(void) {
+    uint32_t dirty = g_v9938.pal_dirty;
+    if (!dirty)
+        return;
+    g_v9938.pal_dirty = 0;              // a write after this marks it again
+    for (int c = 0; c < 16; ++c) {
+        if (!(dirty & (1u << c)))
+            continue;
+        uint32_t p = g_v9938.palette[c];
+        lut[0][c] = tmds_pair_table[(p & 7) * 9];                // B
+        lut[1][c] = tmds_pair_table[((p >> 8) & 7) * 9];         // G
+        lut[2][c] = tmds_pair_table[((p >> 4) & 7) * 9];         // R
+    }
+}
+#endif
 
 static inline void fill_words(uint32_t *buf, uint start, uint n, uint c) {
     for (int lane = 0; lane < 3; ++lane) {
@@ -83,6 +104,49 @@ static void render_test_line(uint32_t *buf, uint ly) {
         fill_words(buf, bar * 20, 20, (ly < 200) ? bar : (bar & 1 ? 15 : 1));
 }
 
+#if KZ80_V9938
+static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
+    if (g_v9938.reset_req) {
+        g_v9938.reset_req = false;
+        v9938_reset();
+    }
+    update_palette();
+
+    // 192 or 212 lines, centred in the 240 logical lines
+    uint lines = v9938_lines();
+    uint top = (LOGICAL_LINES - lines) / 2;
+    g_v9938.vblank = ly < top || ly >= top + lines;
+
+    if (!g_state.vdp_en) {
+        render_test_line(buf, ly);
+        return;
+    }
+
+    uint bg = v9938_backdrop();
+    if (g_v9938.vblank) {
+        fill_words(buf, 0, LINE_WORDS, bg);
+        return;
+    }
+
+    uint y = ly - top;
+    v9938_render_line(y, pix);
+
+    fill_words(buf, 0, TMS_LEFT_WORDS, bg);
+    fill_words(buf, TMS_LEFT_WORDS + 256, LINE_WORDS - TMS_LEFT_WORDS - 256, bg);
+
+    uint32_t *b = buf + TMS_LEFT_WORDS;
+    uint32_t *g = b + LINE_WORDS;
+    uint32_t *r = g + LINE_WORDS;
+    for (uint x = 0; x < 256; ++x) {
+        uint c = pix[x] & 0x0f;
+        b[x] = lut[0][c];
+        g[x] = lut[1][c];
+        r[x] = lut[2][c];
+    }
+
+    v9938_line_events(y);               // line / vertical interrupt
+}
+#else
 static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
     if (!g_state.vdp_en) {
         render_test_line(buf, ly);
@@ -114,8 +178,10 @@ static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
     }
 }
 
+#endif
+
 void __not_in_flash_func(core1_main)(void) {
-    build_lut();
+    build_lut();                        // V9938: replaced by its palette
 
     dvi0.timing = &dvi_timing_640x480p_60hz;
     dvi0.ser_cfg = pizero_dvi_cfg;
@@ -143,10 +209,12 @@ void __not_in_flash_func(core1_main)(void) {
         render_line(buf, ly);
         queue_add_blocking_u32(&dvi0.q_tmds_valid, &buf);
 
+#if !KZ80_V9938
         // F flag is set at the end of TMS line 191; keep the INT pin in
         // step with F/IE every few lines (also heals any cross-core race).
         if ((ly & 7) == 0 || ly == TMS_TOP + TMS9918_PIXELS_Y - 1)
             int_update();
+#endif
 
         if (++ly == LOGICAL_LINES) {
             ly = 0;

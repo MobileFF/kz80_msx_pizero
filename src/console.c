@@ -27,6 +27,9 @@
 #include "config.h"
 #include "shared.h"
 #include "msx2.h"
+#if KZ80_V9938
+#include "v9938.h"
+#endif
 
 static bool was_connected;
 static uint32_t connect_us;
@@ -72,7 +75,7 @@ static const char *ev_name(uint32_t ev) {
 
 // Long reports are printed one line per poll so we never hold core1.
 enum { REP_NONE, REP_HELP, REP_STATUS, REP_GPIO };
-#define STATUS_LINES (KZ80_MSX2_MEM ? 5 : 3)
+#define STATUS_LINES (KZ80_V9938 ? 6 : KZ80_MSX2_MEM ? 5 : 3)
 static int report, report_line;
 
 static const char *const help_text[] = {
@@ -185,6 +188,28 @@ static bool report_step(void) {
             break;
         }
 #endif
+#if KZ80_V9938
+        case 5: {
+            const v9938_t *v = &g_v9938;
+            char *p = buf;
+            p += sprintf(p, "V9938 R16-R23:");
+            for (int i = 16; i < 24; ++i)
+                p += sprintf(p, " %02X", v->reg[i]);
+            sprintf(p, "  S0:%02X FH:%d  addr:%05lX  lines:%lu\r\n",
+                    v->s0, v->fh, (unsigned long)v->addr,
+                    (unsigned long)v9938_lines());
+            break;
+        }
+        default: {
+            const v9938_t *v = &g_v9938;
+            char *p = buf;
+            p += sprintf(p, "V9938 R0-R15:");
+            for (int i = 0; i < 16; ++i)
+                p += sprintf(p, " %02X", v->reg[i]);
+            sprintf(p, "  INT pin:%d\r\n", (int)((sio_hw->gpio_out >> PIN_INT) & 1));
+            break;
+        }
+#else
         default: {
             char *p = buf;
             p += sprintf(p, "VDP R0-R7:");
@@ -195,6 +220,7 @@ static bool report_step(void) {
                     (int)((sio_hw->gpio_out >> PIN_INT) & 1));
             break;
         }
+#endif
         }
         if (!con_puts(buf))
             return false;
@@ -251,8 +277,12 @@ static void command(int c) {
     case 'A': g_state.ram_en = true;  con_puts("\r\nRAM on\r\n");  break;
     case 'a': g_state.ram_en = false; con_puts("\r\nRAM off\r\n"); break;
     case 'x':
+#if KZ80_V9938
+        g_v9938.reset_req = true;       // done by the video loop
+#else
         vrEmuTms9918Reset(g_vdp);
         int_update();
+#endif
         con_puts("\r\nVDP reset\r\n");
         break;
 #if KZ80_MSX2_MEM

@@ -5,9 +5,10 @@
 #
 #   stage : 3 = VDP (default, the release build), 2 = monitor only,
 #           4 = VDP+ROM, 5 = VDP+ROM+RAM (debug options replacing KZ80-MSXMEM),
-#           6 = VDP+MSX2 memory map (expanded slot 3, mapper, clock chip)
-#   rom   : 32KB MSX BIOS+BASIC image (needed for stage 4-6)
-#   subrom: 16KB/32KB MSX2 SUB ROM image for slot 3-1 (stage 6, optional)
+#           6 = VDP+MSX2 memory map (expanded slot 3, mapper, clock chip),
+#           7 = stage 6 with the V9938 VDP
+#   rom   : 32KB MSX BIOS+BASIC image (needed for stage 4-7)
+#   subrom: 16KB/32KB MSX2 SUB ROM image for slot 3-1 (stage 6/7, optional)
 #
 # Needs PICO_SDK_PATH (Pico SDK 2.1.0 or later) and arm-none-eabi-gcc.
 # Output: firmware/kz80_msx_pizero_stage<N>.uf2

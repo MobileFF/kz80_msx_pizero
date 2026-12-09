@@ -17,13 +17,13 @@ pico_sdk_init()
 # Options
 # ---------------------------------------------------------------------------
 set(KZ80_STAGE 3 CACHE STRING
-    "Stage: 3=VDP (release), 2=monitor only, 4=VDP+ROM, 5=VDP+ROM+RAM (debug), 6=VDP+MSX2 memory map")
+    "Stage: 3=VDP (release), 2=monitor only, 4=VDP+ROM, 5=VDP+ROM+RAM (debug), 6=VDP+MSX2 memory map, 7=6 with V9938")
 set(KZ80_ROM_FILE "" CACHE FILEPATH
     "32KB MSX BIOS+BASIC image for slot 0 (empty = no ROM in this build)")
 set(KZ80_SUBROM_FILE "" CACHE FILEPATH
-    "Stage 6: 16KB or 32KB MSX2 SUB ROM image for slot 3-1 (empty = 3-1 is empty)")
+    "Stage 6/7: 16KB or 32KB MSX2 SUB ROM image for slot 3-1 (empty = 3-1 is empty)")
 set(KZ80_MAPPER_KB 128 CACHE STRING
-    "Stage 6: memory mapper RAM in slot 3-0, KB (64, 128 or 256)")
+    "Stage 6/7: memory mapper RAM in slot 3-0, KB (64, 128 or 256)")
 option(KZ80_INT_ACTIVE_LOW "Drive INT active low instead of active high" OFF)
 
 # ROM image -> rom_data.S (incbin). Empty ROM if no file is given.
@@ -48,7 +48,7 @@ endif()
 # SUB ROM (stage 6)
 if(KZ80_SUBROM_FILE)
     if(KZ80_STAGE LESS 6)
-        message(FATAL_ERROR "KZ80_SUBROM_FILE needs KZ80_STAGE 6")
+        message(FATAL_ERROR "KZ80_SUBROM_FILE needs KZ80_STAGE 6 or 7")
     endif()
     get_filename_component(KZ80_SUBROM_ABS ${KZ80_SUBROM_FILE} ABSOLUTE)
     if(NOT EXISTS ${KZ80_SUBROM_ABS})
@@ -82,6 +82,7 @@ add_executable(kz80_msx_pizero
     src/video.c
     src/console.c
     src/msx2.c
+    src/v9938.c
     src/usb_descriptors.c
     ${KZ80_ROM_ASM}
     ${VREMU}/vrEmuTms9918.c

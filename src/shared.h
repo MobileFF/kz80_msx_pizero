@@ -48,6 +48,10 @@ extern volatile uint32_t g_log_tail;    // written by core1
 // hardware spinlock, so both cores can call it.
 void int_init(void);
 void int_update(void);
+// For flag changes that must be atomic with the INT pin (V9938):
+uint32_t int_lock_acquire(void);
+void int_lock_release(uint32_t save);
+void int_pin_update(void);              // INT spinlock held
 
 // core0 entry (never returns)
 void bus_init_pins(void);

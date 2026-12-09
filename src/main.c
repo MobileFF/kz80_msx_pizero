@@ -15,6 +15,9 @@
 #include "config.h"
 #include "shared.h"
 #include "msx2.h"
+#if KZ80_V9938
+#include "v9938.h"
+#endif
 
 kz80_state_t g_state;
 VrEmuTms9918 *g_vdp;
@@ -33,8 +36,12 @@ int main(void) {
     g_state.ram_en = KZ80_STAGE >= 5;
     g_state.log_mode = LOG_OFF;
 
-    g_vdp = vrEmuTms9918New();
     int_init();
+#if KZ80_V9938
+    v9938_init();
+#else
+    g_vdp = vrEmuTms9918New();
+#endif
 #if KZ80_MSX2_MEM
     slot3_init();
     rtc_init();

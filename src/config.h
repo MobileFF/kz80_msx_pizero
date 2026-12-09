@@ -45,6 +45,8 @@ enum {
 
 // VDP I/O ports: like the original KZ80-TMS9918A board, A1 and A2 are not
 // decoded, so $98-$9F all hit the VDP. A0 selects data (0) / control (1).
+// The V9938 uses A0-A1: 98h data, 99h control, 9Ah palette, 9Bh indirect
+// register (9Ch-9Fh mirror them).
 #define VDP_PORT_MATCH(port)  (((port) & 0xf8u) == 0x98u)
 
 // HDMI (onboard mini-HDMI, PIO DVI). From the RP2350-PiZero schematic:
@@ -66,11 +68,13 @@ enum {
 //   6 = VDP + MSX2 memory map + clock chip (remove KZ80-MSXMEM): slot 0
 //       MAIN ROM, expanded slot 3 (3-0 mapper RAM, 3-1 SUB ROM), RP5C01 at
 //       I/O B4h/B5h. Prototype of the planned MSX2 memory board; see msx2.h.
+//   7 = stage 6 + V9938 VDP instead of the TMS9918A (see v9938.h)
 #ifndef KZ80_STAGE
 #define KZ80_STAGE 3
 #endif
 
 #define KZ80_MSX2_MEM   (KZ80_STAGE >= 6)
+#define KZ80_V9938      (KZ80_STAGE >= 7)
 
 #ifndef KZ80_INT_ACTIVE_LOW
 #define KZ80_INT_ACTIVE_LOW 0           // SBC8080 bus INT is active high
