@@ -13,7 +13,8 @@
  *          stage 6: the whole slot 3 (mapper RAM, SUB ROM, FFFFh, FCh-FFh)
  *   x      reset VDP
  *   c      clear counters
- *   T / t  stage 6: load the mapper test at C000h / show its result
+ *   T / t  stage 6/7: load the mapper test at C000h / show its result
+ *   V      stage 6/7: load the VDP display test at C000h (tools/gen_vdp_test.py)
  *
  * SPDX-License-Identifier: MIT
  */
@@ -86,6 +87,7 @@ static const char *const help_text[] = {
     "  (remove the original chip/board before enabling ROM/RAM/VDP!)\r\n",
 #if KZ80_MSX2_MEM
     "  T: load mapper test at C000h (MSX: DEFUSR=&HC000:A=USR(0))  t: result\r\n",
+    "  V: load VDP display test at C000h (MSX: DEFUSR=&HC000:A=USR(0))\r\n",
 #endif
 };
 
@@ -102,19 +104,37 @@ static const uint8_t mapper_test[] = {
     0xD3,0xFE,0x3A,0xF0,0xBF,0xB8,0x20,0x01,0x0C,0x7E,0x32,0xF0,0xBF,0x23,0x04,0x78,
     0xFE,0x08,0x20,0xEB,0x3E,0x01,0xD3,0xFE,0x79,0x32,0xF0,0xC0,0xFB,0xC9,
 };
+#include "vdp_test.h"
+
 #define TEST_RESULT     0x00f0u         // C0F0h, offset in page 3
 #define TEST_NOT_RUN    0xeeu
 
-static void mapper_test_load(void) {
+// Copy a test program to C000h of the RAM the CPU sees in page 3.
+static uint8_t *load_c000(const uint8_t *code, uint32_t len) {
     uint8_t *p = g_slot3.wr[3];
     if (!g_state.ram_en || !p) {
         con_puts("\r\npage 3 is not slot 3-0 RAM\r\n");
-        return;
+        return NULL;
     }
-    memcpy(p, mapper_test, sizeof mapper_test);
+    memcpy(p, code, len);
+    return p;
+}
+
+static void mapper_test_load(void) {
+    uint8_t *p = load_c000(mapper_test, sizeof mapper_test);
+    if (!p)
+        return;
     p[TEST_RESULT] = TEST_NOT_RUN;
     con_puts("\r\nmapper test loaded at C000h\r\n"
              "MSX: DEFUSR=&HC000:A=USR(0):PRINT PEEK(&HC0F0)\r\n");
+}
+
+static void vdp_test_load(void) {
+    if (!load_c000(vdp_test, sizeof vdp_test))
+        return;
+    con_printf("\r\nVDP test loaded at C000h (%u bytes)\r\n"
+               "MSX: DEFUSR=&HC000:A=USR(0)  (a key moves to the next screen)\r\n",
+               (unsigned)sizeof vdp_test);
 }
 
 static void mapper_test_result(void) {
@@ -288,6 +308,7 @@ static void command(int c) {
 #if KZ80_MSX2_MEM
     case 'T': mapper_test_load(); break;
     case 't': mapper_test_result(); break;
+    case 'V': vdp_test_load(); break;
 #endif
     case 'c':
         for (int i = 0; i < 8; ++i)
