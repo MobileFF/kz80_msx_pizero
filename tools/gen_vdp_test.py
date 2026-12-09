@@ -164,7 +164,7 @@ def build():
         (99, 128, 0, 10),
         (99, 152, 4, 12),
         (99, 176, 0, 3),
-        (130, 20, 0, 0x80 | 13),   # EC: drawn 32 dots left (partly off)
+        (130, 36, 0, 0x80 | 13),   # EC: drawn 32 dots left, at X = 4
         (150, 60, 0, 0),           # colour 0 frame ...
         (150, 60, 0, 11),          # ... over a yellow one: yellow shows
         (150, 100, 4, 9),          # light red cross
