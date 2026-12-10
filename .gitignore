@@ -3,6 +3,9 @@ rom/*.rom
 rom/*.bin
 rom/*.ROM
 rom/*.BIN
+# everything else in rom/ too (ROM sets in folders, archives); only README.md is ours
+rom/*
+!rom/README.md
 
 # KiCad local state
 *-backups/
