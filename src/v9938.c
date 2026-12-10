@@ -44,6 +44,8 @@ void v9938_reset(void) {
     uint32_t save = int_lock_acquire();
     v->s0 = 0;
     v->fh = 0;
+    v->col_valid = false;
+    v->col_x = v->col_y = 0;
     int_pin_update();
     int_lock_release(save);
 }
@@ -59,6 +61,13 @@ void v9938_init(void) {
 // Sprite results of the line being drawn, applied by v9938_line_events()
 static uint32_t line_s0_set;            // 5S | C
 static uint32_t line_5th;               // sprite number for 5S
+static uint32_t line_cx;                // X of the first collision on the line
+
+static inline void collide(int32_t x) {
+    if (!(line_s0_set & V9938_S0_C))
+        line_cx = (uint32_t)x;
+    line_s0_set |= V9938_S0_C;
+}
 
 void __not_in_flash_func(v9938_line_events)(uint32_t y) {
     v9938_t *v = &g_v9938;
@@ -75,6 +84,12 @@ void __not_in_flash_func(v9938_line_events)(uint32_t y) {
     if ((line_s0_set & V9938_S0_5S) && !(s0 & V9938_S0_5S))
         s0 = (s0 & ~V9938_S0_NUM) | V9938_S0_5S | line_5th;
     s0 |= line_s0_set & V9938_S0_C;
+    if ((line_s0_set & V9938_S0_C) && !v->col_valid) {
+        // S#3-S#6: X + 12, Y + 8 (handbook); kept until S#5 is read
+        v->col_x = (uint16_t)(line_cx + 12u);
+        v->col_y = (uint16_t)(y + 8u);
+        v->col_valid = true;
+    }
     if (last)
         s0 |= V9938_S0_F;
     v->s0 = (uint8_t)s0;
@@ -87,15 +102,20 @@ void __not_in_flash_func(v9938_line_events)(uint32_t y) {
 }
 
 // --------------------------------------------------------------------------
-// Blinking (TEXT2, R#12 / R#13)
+// Blinking (TEXT2, R#12 / R#13) and page alternation (GRAPHIC4-7)
 // --------------------------------------------------------------------------
-// R#13 bits 7-4: time with the R#12 colours, bits 3-0: time with the
-// normal ones, in units of 10 frames. 0 in the first one: never; 0 in
-// the second one: always.
+// R#13 bits 7-4: time with the R#12 colours (TEXT2) or of the even page
+// (GRAPHIC4-7), bits 3-0: time with the normal colours or of the odd
+// page, in units of 10 frames (1/6 s). 0 in the first one: never; 0 in
+// the second one: always. So R#13 = 0 shows only the odd page, the one
+// R#2 selects; the even page is R#2 with bit 5 = 0.
+// R#9 EO = 1: the even page in even fields, the odd page in odd fields
+// (each frame here is one field).
 static uint32_t blink_count;
 static bool blink_on;
+static bool even_page;                  // GRAPHIC4-7: show R#2 with bit 5 = 0
 
-void __not_in_flash_func(v9938_frame)(void) {
+static void blink_step(void) {
     uint32_t r13 = g_v9938.reg[13];
     uint32_t on = r13 >> 4, off = r13 & 15u;
     if (!on) {
@@ -112,6 +132,16 @@ void __not_in_flash_func(v9938_frame)(void) {
         blink_count = 0;
         blink_on = !blink_on;
     }
+}
+
+void __not_in_flash_func(v9938_frame)(void) {
+    v9938_t *v = &g_v9938;
+    blink_step();
+    v->field = !v->field;
+    if (v->reg[9] & 0x04)               // EO
+        even_page = !v->field;
+    else
+        even_page = blink_on;
 }
 
 // --------------------------------------------------------------------------
@@ -275,14 +305,18 @@ static void __not_in_flash_func(render_t2)(const v9938_t *v, uint32_t line, uint
 // Bitmap modes: address of a byte in display line `line`. R#2 selects the
 // page; its low bits mask the line number like the table masks of
 // GRAPHIC2 (the BIOS sets them all to 1).
+static inline uint32_t page_r2(const v9938_t *v) {
+    return v->reg[2] & (even_page ? ~0x20u : ~0u);
+}
+
 static inline uint32_t g45_line(const v9938_t *v, uint32_t line) {   // 128 B/line
-    uint32_t r2 = v->reg[2];
+    uint32_t r2 = page_r2(v);
     uint32_t mask = ((r2 & 0x1fu) << 10) | 0x3ffu;
     return ((r2 & 0x60u) << 10) | ((line << 7) & mask);
 }
 
 static inline uint32_t g67_line(const v9938_t *v, uint32_t line) {   // 256 B/line
-    uint32_t r2 = v->reg[2];
+    uint32_t r2 = page_r2(v);
     uint32_t mask = ((r2 & 0x1fu) << 11) | 0x7ffu;
     return ((r2 & 0x20u) << 11) | ((line << 8) & mask);
 }
@@ -409,7 +443,7 @@ static bool __not_in_flash_func(render_sprites1)(const v9938_t *v, uint32_t line
                 continue;
             uint32_t s = spr[sx];
             if (s & SPR_HIT)
-                line_s0_set |= V9938_S0_C;
+                collide(sx);
             s |= SPR_HIT;
             if (colour && !(s & SPR_DOT))   // colour 0 dots are see-through
                 s |= SPR_DOT | colour;
@@ -481,7 +515,7 @@ static bool __not_in_flash_func(render_sprites2)(const v9938_t *v, uint32_t line
             uint32_t s = spr[sx];
             if (hit) {
                 if (s & SPR_HIT)
-                    line_s0_set |= V9938_S0_C;
+                    collide(sx);
                 s |= SPR_HIT;
             }
             if (cc) {

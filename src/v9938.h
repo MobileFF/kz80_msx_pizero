@@ -16,11 +16,13 @@
  *   - stage 8: TEXT2 with blinking, GRAPHIC3-7 (SCREEN 4-8), sprite mode 2
  *   - stage 9: VDP commands (v9938_cmd.c), run by core1 while it waits
  *     for a free line buffer
- * Not yet: horizontal adjust/scroll (R#18, R#26,
- *   R#27), interlace and page flipping (R#9 IL/EO, R#13 in GRAPHIC4-7),
- *   the VRAM interleave of GRAPHIC6/7 (VRAM is kept as the CPU sees it in
- *   the current mode, so a picture only looks the same in the mode it was
- *   written in), collision coordinates (S#3-S#6).
+ *   - display adjust (R#18), page alternation (R#9 EO, R#13 in
+ *     GRAPHIC4-7), S#2 EO, collision coordinates (S#3-S#6)
+ * Not done: interlace with 424 lines (IL: the picture is shown as without
+ *   it; with EO the two pages alternate frame by frame), the even/odd bank
+ *   layout of VRAM in GRAPHIC6/7 (VRAM is kept as the CPU sees it in the
+ *   current mode, so a picture only looks the same in the mode it was
+ *   written in). R#25-R#27 are V9958 registers (MSX2+).
  *
  * Split between the cores:
  *   core0 answers the CPU through the inline functions below. They only
@@ -77,6 +79,11 @@ typedef struct {
 
     // Written by core1
     volatile bool vblank;               // outside the display area (S#2 VR)
+    volatile bool field;                // odd field (S#2 EO); toggles every frame
+    // Collision coordinates S#3-S#6 (X + 12, Y + 8). core1 sets them under
+    // the INT spinlock, core0 clears them when S#5 is read (also locked).
+    volatile uint16_t col_x, col_y;
+    volatile bool col_valid;
 
     volatile bool reset_req;            // core1 resets the VDP at the next line
 
@@ -267,14 +274,24 @@ V9938_INLINE uint32_t v9938_read_status(bool hr) {
                   (uint8_t)(V9938_REQ_HEAD(q) - v->fifo_tail) < V9938_FIFO_TR;
         d = (tr ? 0x80u : 0) | (v->vblank ? 0x40u : 0) |
             (hr ? 0x20u : 0) | (v->bd ? 0x10u : 0) | 0x0cu |
+            (v->field ? 0x02u : 0) |
             (V9938_REQ_CMD(q) != v->cmd_end ? 0x01u : 0);
     }
         break;
-    case 4:                             // collision X (high), unused bits 1
-        d = 0xfeu;
+    case 3:                             // collision X + 12
+        d = v->col_x & 0xffu;
         break;
-    case 6:                             // collision Y (high)
-        d = 0xfcu;
+    case 4:                             // unused bits 1
+        d = 0xfeu | ((v->col_x >> 8) & 1u);
+        break;
+    case 5:                             // collision Y + 8; reading it clears S#3-S#6
+        d = v->col_y & 0xffu;
+        v->col_x = 0;
+        v->col_y = 0;
+        v->col_valid = false;
+        break;
+    case 6:
+        d = 0xfcu | ((v->col_y >> 8) & 3u);
         break;
     case 7:                             // colour (POINT, LMCM): LMCM goes on
         d = v->s7;
@@ -286,8 +303,8 @@ V9938_INLINE uint32_t v9938_read_status(bool hr) {
     case 9:
         d = 0xfeu | ((v->bx >> 8) & 1u);
         break;
-    default:                            // S#3, 5: 0
-        d = (v->reg[15] & 15u) <= 9 ? 0 : 0xffu;
+    default:                            // S#10-S#15
+        d = 0xffu;
         break;
     }
     return d;

@@ -158,16 +158,28 @@ static inline void fill3(uint32_t *buf, uint start, uint n, uint32_t w0, uint32_
     }
 }
 
+// R#18 display adjust, one nibble: 0 = centre, 1-7 = 1-7 dots/lines to the
+// left/up, 8-15 = 8-1 to the right/down (BASIC: SET ADJUST(x,y) writes -x, -y).
+static inline int adjust(uint32_t n) {
+    return n < 8 ? -(int)n : 16 - (int)n;
+}
+
+static int adjust_y;                    // latched once per frame (see below)
+
 static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
+    // The vertical adjust changes only between frames, so that no line
+    // (and no line or vertical interrupt) is skipped or done twice.
+    if (ly == 0)
+        adjust_y = adjust(g_v9938.reg[18] >> 4);
     if (g_v9938.reset_req) {
         g_v9938.reset_req = false;
         v9938_reset();
     }
     update_palette();
 
-    // 192 or 212 lines, centred in the 240 logical lines
+    // 192 or 212 lines, centred in the 240 logical lines, moved by R#18
     uint lines = v9938_lines();
-    uint top = (LOGICAL_LINES - lines) / 2;
+    uint top = (LOGICAL_LINES - lines) / 2 + adjust_y;
     g_v9938.vblank = ly < top || ly >= top + lines;
 
     if (!g_state.vdp_en) {
@@ -192,10 +204,11 @@ static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
         return;
     }
 
-    fill3(buf, 0, TMS_LEFT_WORDS, w0, w1, w2);
-    fill3(buf, TMS_LEFT_WORDS + 256, LINE_WORDS - TMS_LEFT_WORDS - 256, w0, w1, w2);
+    uint left = TMS_LEFT_WORDS + adjust(g_v9938.reg[18] & 15u);
+    fill3(buf, 0, left, w0, w1, w2);
+    fill3(buf, left + 256, LINE_WORDS - left - 256, w0, w1, w2);
 
-    uint32_t *b = buf + TMS_LEFT_WORDS;
+    uint32_t *b = buf + left;
     uint32_t *g = b + LINE_WORDS;
     uint32_t *r = g + LINE_WORDS;
     if (fmt == V9938_FMT_256) {
