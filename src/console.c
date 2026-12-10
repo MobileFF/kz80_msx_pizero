@@ -16,6 +16,7 @@
  *   T / t  stage 6/7: load the mapper test at C000h / show its result
  *   V      stage 6/7: load the VDP display test at C000h (tools/gen_vdp_test.py)
  *   P      stage 7: load the V9938 feature test at C000h (tools/gen_v9938_test.py)
+ *   M      stage 7 + MSX2 ROMs: load the MSX2 screen test (tools/gen_msx2_test.py)
  *
  * SPDX-License-Identifier: MIT
  */
@@ -92,6 +93,7 @@ static const char *const help_text[] = {
 #endif
 #if KZ80_V9938
     "  P: load V9938 feature test at C000h (palette, scroll, 212 lines)\r\n",
+    "  M: load MSX2 screen test at C000h (SCREEN 4-8, WIDTH 80; MSX2 BIOS)\r\n",
 #endif
 };
 
@@ -111,6 +113,7 @@ static const uint8_t mapper_test[] = {
 #include "vdp_test.h"
 #if KZ80_V9938
 #include "v9938_test.h"
+#include "msx2_test.h"
 #endif
 
 #define TEST_RESULT     0x00f0u         // C0F0h, offset in page 3
@@ -151,6 +154,14 @@ static void v9938_test_load(void) {
     con_printf("\r\nV9938 test loaded at C000h (%u bytes)\r\n"
                "MSX: DEFUSR=&HC000:A=USR(0)  (each step waits for a key)\r\n",
                (unsigned)sizeof v9938_test);
+}
+
+static void msx2_test_load(void) {
+    if (!load_c000(msx2_test, sizeof msx2_test))
+        return;
+    con_printf("\r\nMSX2 screen test loaded at C000h (%u bytes), needs the MSX2 BIOS\r\n"
+               "MSX: DEFUSR=&HC000:A=USR(0)  (a key moves to the next screen)\r\n",
+               (unsigned)sizeof msx2_test);
 }
 #endif
 
@@ -329,6 +340,7 @@ static void command(int c) {
 #endif
 #if KZ80_V9938
     case 'P': v9938_test_load(); break;
+    case 'M': msx2_test_load(); break;
 #endif
     case 'c':
         for (int i = 0; i < 8; ++i)

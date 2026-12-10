@@ -5,7 +5,7 @@
  * the chip (V9938 technical data book, MSX2 technical handbook). No code
  * from other emulators was looked at or used.
  *
- * Done so far (stage 7):
+ * Done so far (stage 7, display modes of stage 8):
  *   - ports 98h (VRAM data), 99h (control / status), 9Ah (palette),
  *     9Bh (indirect register write); 9Ch-9Fh mirror 98h-9Bh
  *   - R#0-R#46 storage, 128KB VRAM with R#14, S#0-S#9
@@ -13,8 +13,12 @@
  *   - screens TEXT1, GRAPHIC1, GRAPHIC2, MULTICOLOR (SCREEN 0-3) with
  *     sprite mode 1, 192/212 lines, vertical scroll (R#23), transparency
  *     (R#8 TP), vertical (IE0) and line (IE1, R#19) interrupts
- * Not yet (later stages): GRAPHIC3-7, TEXT2, sprite mode 2, VDP commands,
- *   horizontal adjust/scroll, interlace, blinking.
+ *   - stage 8: TEXT2 with blinking, GRAPHIC3-7 (SCREEN 4-8), sprite mode 2
+ * Not yet: VDP commands (stage 9), horizontal adjust/scroll (R#18, R#26,
+ *   R#27), interlace and page flipping (R#9 IL/EO, R#13 in GRAPHIC4-7),
+ *   the VRAM interleave of GRAPHIC6/7 (VRAM is kept as the CPU sees it in
+ *   the current mode, so a picture only looks the same in the mode it was
+ *   written in), collision coordinates (S#3-S#6).
  *
  * Split between the cores:
  *   core0 answers the CPU through the inline functions below. They only
@@ -34,7 +38,13 @@
 #define V9938_VRAM_SIZE     0x20000u    // 128KB
 #define V9938_VRAM_MASK     (V9938_VRAM_SIZE - 1)
 #define V9938_NUM_REGS      47          // R#0-R#46
-#define V9938_WIDTH         256         // pixels per line (modes done so far)
+
+// Format of a line from v9938_render_line (256 bytes in all formats)
+enum {
+    V9938_FMT_256,      // 256 dots, palette colour 0-15 each
+    V9938_FMT_512,      // 512 dots as 256 pairs: left dot << 4 | right dot
+    V9938_FMT_G7,       // 256 dots, G2-G0 R2-R0 B1-B0 each (GRAPHIC7)
+};
 
 // Status register S#0
 #define V9938_S0_F          0x80        // vertical interrupt (end of display)
@@ -238,14 +248,17 @@ static inline uint32_t v9938_lines(void) {
     return (g_v9938.reg[9] & 0x80) ? 212u : 192u;
 }
 
-static inline uint32_t v9938_backdrop(void) {
-    return g_v9938.reg[7] & 15u;
-}
+// Line format of the current screen mode, and the border colour in it
+uint32_t v9938_format(void);
+uint32_t v9938_border(uint32_t fmt);
 
-// Draw display line y (0 .. v9938_lines()-1) as palette indices; colour 0
-// is already replaced by the backdrop colour unless R#8 TP is set.
-// Also sets the sprite flags in S#0.
-void v9938_render_line(uint32_t y, uint8_t *pix);
+// Draw display line y (0 .. v9938_lines()-1) into pix (256 bytes); colour
+// 0 is already replaced by the backdrop colour unless R#8 TP is set.
+// Returns the format used. Also sets the sprite flags in S#0.
+uint32_t v9938_render_line(uint32_t y, uint8_t *pix);
+
+// Once per frame: blink timer (R#13)
+void v9938_frame(void);
 
 // Flag updates for display line y, after it was drawn: line interrupt
 // (R#19) and, after the last line, the vertical interrupt. Updates INT.

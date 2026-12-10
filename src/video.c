@@ -6,6 +6,8 @@
  * logical lines of 320 doubled pixels:
  *   - TMS9918A image 256x192 -> 512x384, centred (32 words border left and
  *     right, 24 logical lines top and bottom), border = backdrop colour.
+ *   - V9938 (stage 7): 512-dot modes put two dots in one word, using only
+ *     DC-balanced TMDS symbols (see balanced_sym); GRAPHIC7 has its own LUT.
  *   - Only 16 colours and every pixel is doubled horizontally, so each
  *     pixel is one pre-encoded, DC-balanced 2-symbol TMDS word per lane
  *     (PicoDVI's tmds_table): no per-pixel TMDS encoding at run time.
@@ -72,6 +74,30 @@ static void build_lut(void) {
 }
 
 #if KZ80_V9938
+// 512-dot lines (TEXT2, GRAPHIC5/6) need two different dots in one 2-symbol
+// word. Only TMDS symbols with no DC disparity are used for them, so any
+// two can follow each other: these decode to 8, 37, 73, 109, 146, 183,
+// 219, 246 (the nearest such values to the 8 V9938 levels; none is a
+// control symbol).
+static const uint32_t balanced_sym[8] = {
+    0x307, 0x31c, 0x338, 0x28e, 0x18e, 0x0c7, 0x0e3, 0x0f8,
+};
+
+// lutp[lane][left << 4 | right]: a word with two palette colours
+static uint32_t lutp[3][256];
+// lut7[lane][GRB332]: GRAPHIC7 colours, doubled dots
+static uint32_t lut7[3][256];
+static uint8_t level[3][16];            // palette colour -> 0-7 per lane
+
+static void build_lut7(void) {
+    static const uint8_t b3[4] = {0, 2, 5, 7};
+    for (int c = 0; c < 256; ++c) {
+        lut7[0][c] = tmds_pair_table[b3[c & 3] * 9];             // B
+        lut7[1][c] = tmds_pair_table[((c >> 5) & 7) * 9];        // G
+        lut7[2][c] = tmds_pair_table[((c >> 2) & 7) * 9];        // R
+    }
+}
+
 // V9938 palette entry (3 bits per channel) -> TMDS words. 0-7 -> 0-63.
 static void __not_in_flash_func(update_palette)(void) {
     uint32_t dirty = g_v9938.pal_dirty;
@@ -82,9 +108,23 @@ static void __not_in_flash_func(update_palette)(void) {
         if (!(dirty & (1u << c)))
             continue;
         uint32_t p = g_v9938.palette[c];
-        lut[0][c] = tmds_pair_table[(p & 7) * 9];                // B
-        lut[1][c] = tmds_pair_table[((p >> 8) & 7) * 9];         // G
-        lut[2][c] = tmds_pair_table[((p >> 4) & 7) * 9];         // R
+        level[0][c] = p & 7;                                     // B
+        level[1][c] = (p >> 8) & 7;                              // G
+        level[2][c] = (p >> 4) & 7;                              // R
+        for (int lane = 0; lane < 3; ++lane)
+            lut[lane][c] = tmds_pair_table[level[lane][c] * 9];
+    }
+    for (int lane = 0; lane < 3; ++lane) {
+        for (int c = 0; c < 16; ++c) {
+            if (!(dirty & (1u << c)))
+                continue;
+            uint32_t sc = balanced_sym[level[lane][c]];
+            for (int o = 0; o < 16; ++o) {
+                uint32_t so = balanced_sym[level[lane][o]];
+                lutp[lane][c << 4 | o] = sc | so << 10;
+                lutp[lane][o << 4 | c] = so | sc << 10;
+            }
+        }
     }
 }
 #endif
@@ -105,6 +145,15 @@ static void render_test_line(uint32_t *buf, uint ly) {
 }
 
 #if KZ80_V9938
+static inline void fill3(uint32_t *buf, uint start, uint n, uint32_t w0, uint32_t w1, uint32_t w2) {
+    uint32_t *p = buf + start;
+    for (uint i = 0; i < n; ++i) {
+        p[i] = w0;
+        p[i + LINE_WORDS] = w1;
+        p[i + 2 * LINE_WORDS] = w2;
+    }
+}
+
 static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
     if (g_v9938.reset_req) {
         g_v9938.reset_req = false;
@@ -122,26 +171,42 @@ static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
         return;
     }
 
-    uint bg = v9938_backdrop();
+    uint y = ly - top;
+    uint fmt = g_v9938.vblank ? v9938_format() : v9938_render_line(y, pix);
+    uint bd = v9938_border(fmt);
+    const uint32_t (*l)[256] = (fmt == V9938_FMT_512) ? lutp : lut7;
+    uint32_t w0, w1, w2;
+    if (fmt == V9938_FMT_256) {
+        w0 = lut[0][bd & 15]; w1 = lut[1][bd & 15]; w2 = lut[2][bd & 15];
+    } else {
+        w0 = l[0][bd & 255]; w1 = l[1][bd & 255]; w2 = l[2][bd & 255];
+    }
+
     if (g_v9938.vblank) {
-        fill_words(buf, 0, LINE_WORDS, bg);
+        fill3(buf, 0, LINE_WORDS, w0, w1, w2);
         return;
     }
 
-    uint y = ly - top;
-    v9938_render_line(y, pix);
-
-    fill_words(buf, 0, TMS_LEFT_WORDS, bg);
-    fill_words(buf, TMS_LEFT_WORDS + 256, LINE_WORDS - TMS_LEFT_WORDS - 256, bg);
+    fill3(buf, 0, TMS_LEFT_WORDS, w0, w1, w2);
+    fill3(buf, TMS_LEFT_WORDS + 256, LINE_WORDS - TMS_LEFT_WORDS - 256, w0, w1, w2);
 
     uint32_t *b = buf + TMS_LEFT_WORDS;
     uint32_t *g = b + LINE_WORDS;
     uint32_t *r = g + LINE_WORDS;
-    for (uint x = 0; x < 256; ++x) {
-        uint c = pix[x] & 0x0f;
-        b[x] = lut[0][c];
-        g[x] = lut[1][c];
-        r[x] = lut[2][c];
+    if (fmt == V9938_FMT_256) {
+        for (uint x = 0; x < 256; ++x) {
+            uint c = pix[x] & 0x0f;
+            b[x] = lut[0][c];
+            g[x] = lut[1][c];
+            r[x] = lut[2][c];
+        }
+    } else {
+        for (uint x = 0; x < 256; ++x) {
+            uint c = pix[x];
+            b[x] = l[0][c];
+            g[x] = l[1][c];
+            r[x] = l[2][c];
+        }
     }
 
     v9938_line_events(y);               // line / vertical interrupt
@@ -182,6 +247,9 @@ static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
 
 void __not_in_flash_func(core1_main)(void) {
     build_lut();                        // V9938: replaced by its palette
+#if KZ80_V9938
+    build_lut7();
+#endif
 
     dvi0.timing = &dvi_timing_640x480p_60hz;
     dvi0.ser_cfg = pizero_dvi_cfg;
@@ -219,6 +287,9 @@ void __not_in_flash_func(core1_main)(void) {
         if (++ly == LOGICAL_LINES) {
             ly = 0;
             g_state.frames++;
+#if KZ80_V9938
+            v9938_frame();
+#endif
 #if KZ80_MSX2_MEM
             rtc_poll();
 #endif
