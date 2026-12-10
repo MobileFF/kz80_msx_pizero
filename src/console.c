@@ -333,15 +333,23 @@ static void start_report(int r) {
 #define KEY_GETPNT  (0xf3fau - 0xc000u)
 #define KEY_BUF     0xfbf0u
 #define KEY_BUF_END 0xfc18u
-#define KEY_MAX     30                          // leave room for real keys
+#define KEY_MAX     16                          // characters waiting at most
+// After a RETURN, the next line starts only when BASIC has read the whole
+// line and some time has passed: BASIC can drop keys typed ahead while it
+// stores a line.
+#define LINE_GAP_US 100000u
 
 static bool typing;
 static bool typing_cr;                          // last byte was CR (CR LF = one RETURN)
+static bool typing_line_end;                    // waiting after a RETURN
+static uint32_t typing_empty_us;                // when the buffer became empty
+static bool typing_empty;
 static uint32_t typed, typed_drop;
 
 static void typing_start(void) {
     typing = true;
     typing_cr = false;
+    typing_line_end = false;
     typed = typed_drop = 0;
     con_puts("\r\ntyping into the MSX: send the text, end with Ctrl-Z\r\n");
 }
@@ -374,6 +382,19 @@ static void typing_poll(void) {
             return;
         }
         uint32_t used = (put + 40u - get) % 40u;
+        if (typing_line_end) {
+            if (used) {
+                typing_empty = false;
+                return;                         // the line is not read yet
+            }
+            if (!typing_empty) {
+                typing_empty = true;
+                typing_empty_us = time_us_32();
+            }
+            if (time_us_32() - typing_empty_us < LINE_GAP_US)
+                return;
+            typing_line_end = false;
+        }
         if (used >= KEY_MAX)
             return;                             // the MSX has not read them yet
         (void)tud_cdc_read_char();
@@ -396,6 +417,10 @@ static void typing_poll(void) {
         __dmb();
         *(volatile uint16_t *)(p + KEY_PUTPNT) = (uint16_t)put;
         typed++;
+        if (c == '\r') {
+            typing_line_end = true;
+            typing_empty = false;
+        }
     }
 }
 #endif

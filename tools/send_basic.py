@@ -8,6 +8,10 @@ BASIC "Ok" prompt) and nobody should type on its keyboard meanwhile.
   tools/send_basic.py basic/vdp_cmd_test.bas            # NEW first, then the file
   tools/send_basic.py --run basic/vdp_cmd_test.bas      # ... and RUN
   tools/send_basic.py --no-new --port /dev/ttyACM0 file.bas
+  tools/send_basic.py --char-delay 0.03 --line-delay 0.5 file.bas   # slower
+
+The text is sent slowly (by default 20 ms per character, 300 ms after
+each line): MSX BASIC can lose keys typed ahead while it stores a line.
 
 Only standard library (Linux/macOS termios). Close other programs that
 have the port open (screen, minicom ...) first.
@@ -55,6 +59,10 @@ def main():
     ap.add_argument('--port', default='/dev/ttyACM0')
     ap.add_argument('--run', action='store_true', help='type RUN at the end')
     ap.add_argument('--no-new', action='store_true', help='do not type NEW first')
+    ap.add_argument('--char-delay', type=float, default=0.02,
+                    help='seconds after each character (default 0.02)')
+    ap.add_argument('--line-delay', type=float, default=0.3,
+                    help='seconds after each line (default 0.3)')
     a = ap.parse_args()
 
     text = open(a.file, 'rb').read().replace(b'\r\n', b'\n')
@@ -80,8 +88,17 @@ def main():
             sys.exit('no answer to B (stage 6 or later firmware? MSX at the Ok prompt?)\n' +
                      r.decode(errors='replace'))
         t0 = time.time()
-        write_all(fd, text + b'\x1a')
-        r = read_until(fd, [b'typed,'], 30 + len(text) / 50)
+        lines = text.split(b'\n')[:-1]
+        for n, line in enumerate(lines, 1):
+            for ch in line + b'\n':
+                write_all(fd, bytes([ch]))
+                termios.tcdrain(fd)
+                time.sleep(a.char_delay)
+            time.sleep(a.line_delay)
+            print('\r%d/%d lines' % (n, len(lines)), end='', flush=True)
+        print()
+        write_all(fd, b'\x1a')
+        r = read_until(fd, [b'typed,'], 30)
         line = [l for l in r.decode(errors='replace').splitlines() if 'typed' in l]
         print(line[-1].strip() if line else 'no end message from the PiZero',
               '(%.1f s)' % (time.time() - t0))
