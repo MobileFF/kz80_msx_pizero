@@ -75,13 +75,17 @@ static void build_lut(void) {
 
 #if KZ80_V9938
 // 512-dot lines (TEXT2, GRAPHIC5/6) need two different dots in one 2-symbol
-// word. Only TMDS symbols with no DC disparity are used for them, so any
-// two can follow each other: these decode to 8, 37, 73, 109, 146, 183,
-// 219, 246 (the nearest such values to the 8 V9938 levels; none is a
-// control symbol).
+// word. Only values whose TMDS symbol has no DC disparity are used: a
+// standard encoder sends exactly these symbols whatever its running
+// disparity, so any two can follow each other and the stream stays what
+// a normal transmitter would send. They decode to 16, 35, 74, 109, 146,
+// 181, 220, 239 (the nearest such values to the 8 V9938 levels; black is
+// a little lighter than in the 256-dot modes).
 static const uint32_t balanced_sym[8] = {
-    0x307, 0x31c, 0x338, 0x28e, 0x18e, 0x0c7, 0x0e3, 0x0f8,
+    0x1f0, 0x1e1, 0x1c6, 0x28e, 0x18e, 0x2c6, 0x2e1, 0x2f0,
 };
+
+volatile uint32_t g_line_us_max;        // longest display line (console)
 
 // lutp[lane][left << 4 | right]: a word with two palette colours
 static uint32_t lutp[3][256];
@@ -172,6 +176,7 @@ static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
     }
 
     uint y = ly - top;
+    uint32_t t0 = time_us_32();
     uint fmt = g_v9938.vblank ? v9938_format() : v9938_render_line(y, pix);
     uint bd = v9938_border(fmt);
     const uint32_t (*l)[256] = (fmt == V9938_FMT_512) ? lutp : lut7;
@@ -210,6 +215,10 @@ static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {
     }
 
     v9938_line_events(y);               // line / vertical interrupt
+
+    uint32_t dt = time_us_32() - t0;
+    if (dt > g_line_us_max)
+        g_line_us_max = dt;
 }
 #else
 static void __not_in_flash_func(render_line)(uint32_t *buf, uint ly) {

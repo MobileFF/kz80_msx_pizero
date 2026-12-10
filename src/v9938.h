@@ -260,6 +260,10 @@ uint32_t v9938_render_line(uint32_t y, uint8_t *pix);
 // Once per frame: blink timer (R#13)
 void v9938_frame(void);
 
+// Longest time spent on one display line, in us (video.c; the console
+// shows it and clears it). One line must take less than about 60us.
+extern volatile uint32_t g_line_us_max;
+
 // Flag updates for display line y, after it was drawn: line interrupt
 // (R#19) and, after the last line, the vertical interrupt. Updates INT.
 void v9938_line_events(uint32_t y);

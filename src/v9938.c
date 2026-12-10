@@ -128,7 +128,7 @@ static inline uint32_t screen_mode(const v9938_t *v) {
     return ((r0 & 0x0e) << 1) | ((r1 & 0x08) >> 2) | ((r1 & 0x10) >> 4);
 }
 
-static uint32_t mode_format(uint32_t mode) {
+static uint32_t __not_in_flash_func(mode_format)(uint32_t mode) {
     switch (mode) {
     case MODE_T2: case MODE_G5: case MODE_G6: return V9938_FMT_512;
     case MODE_G7: return V9938_FMT_G7;
@@ -163,7 +163,7 @@ static inline void put8(uint8_t *p, uint32_t bits, uint32_t fg, uint32_t bg) {
 }
 
 // GRAPHIC1: 32x24 characters, one colour byte per 8 characters
-static void render_g1(const v9938_t *v, uint32_t line, uint8_t *pix) {
+static void __not_in_flash_func(render_g1)(const v9938_t *v, uint32_t line, uint8_t *pix) {
     uint32_t nt = (uint32_t)(v->reg[2] & 0x7f) << 10;
     uint32_t ct = ((uint32_t)(v->reg[10] & 7) << 14) | ((uint32_t)v->reg[3] << 6);
     uint32_t pg = (uint32_t)(v->reg[4] & 0x3f) << 11;
@@ -178,7 +178,7 @@ static void render_g1(const v9938_t *v, uint32_t line, uint8_t *pix) {
 
 // GRAPHIC2/3: 32x24 characters, the screen split in three with their own
 // patterns and colours. R#3 and R#4 low bits mask the table addresses.
-static void render_g2(const v9938_t *v, uint32_t line, uint8_t *pix) {
+static void __not_in_flash_func(render_g2)(const v9938_t *v, uint32_t line, uint8_t *pix) {
     uint32_t nt = (uint32_t)(v->reg[2] & 0x7f) << 10;
     uint32_t ct_hi = ((uint32_t)(v->reg[10] & 7) << 14) | ((uint32_t)(v->reg[3] & 0x80) << 6);
     uint32_t ct_mask = ((uint32_t)(v->reg[3] & 0x7f) << 6) | 0x3f;
@@ -196,7 +196,7 @@ static void render_g2(const v9938_t *v, uint32_t line, uint8_t *pix) {
 }
 
 // MULTICOLOR: 64x48 blocks of 4x4 pixels
-static void render_mc(const v9938_t *v, uint32_t line, uint8_t *pix) {
+static void __not_in_flash_func(render_mc)(const v9938_t *v, uint32_t line, uint8_t *pix) {
     uint32_t nt = (uint32_t)(v->reg[2] & 0x7f) << 10;
     uint32_t pg = (uint32_t)(v->reg[4] & 0x3f) << 11;
     uint32_t row = (line >> 3) * 32u;
@@ -211,7 +211,7 @@ static void render_mc(const v9938_t *v, uint32_t line, uint8_t *pix) {
 }
 
 // TEXT1: 40x24 characters of 6x8 pixels, 8 pixel border left and right
-static void render_t1(const v9938_t *v, uint32_t line, uint8_t *pix) {
+static void __not_in_flash_func(render_t1)(const v9938_t *v, uint32_t line, uint8_t *pix) {
     uint32_t nt = (uint32_t)(v->reg[2] & 0x7f) << 10;
     uint32_t pg = (uint32_t)(v->reg[4] & 0x3f) << 11;
     uint32_t fg = v->reg[7] >> 4, bg = v->reg[7] & 15;
@@ -230,28 +230,44 @@ static void render_t1(const v9938_t *v, uint32_t line, uint8_t *pix) {
 
 // TEXT2: 80 characters of 6x8 dots on a 512-dot line, 16 dot border.
 // A bit per character in the colour table selects the blink colours
-// (R#12) while the blink is on. Writes 512 colour numbers to px.
-static void render_t2(const v9938_t *v, uint32_t line, uint8_t *px) {
+// (R#12) while the blink is on. Writes 256 pairs (left dot << 4 | right
+// dot) straight to pp; colour 0 is already the backdrop unless TP is set.
+static inline void pair_table(uint8_t *t, uint32_t f, uint32_t b) {
+    t[0] = (uint8_t)(b << 4 | b);
+    t[1] = (uint8_t)(b << 4 | f);
+    t[2] = (uint8_t)(f << 4 | b);
+    t[3] = (uint8_t)(f << 4 | f);
+}
+
+static void __not_in_flash_func(render_t2)(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
     uint32_t nt = (uint32_t)(v->reg[2] & 0x7c) << 10;
     uint32_t pg = (uint32_t)(v->reg[4] & 0x3f) << 11;
     uint32_t ct = ((uint32_t)(v->reg[10] & 7) << 14) | ((uint32_t)(v->reg[3] & 0xf8) << 6);
-    uint32_t fg = v->reg[7] >> 4, bg = v->reg[7] & 15;
-    uint32_t bfg = v->reg[12] >> 4, bbg = v->reg[12] & 15;
+    uint32_t bd = v->reg[7] & 15u;
+    uint32_t fg = v->reg[7] >> 4, bg = bd;
+    uint32_t bfg = v->reg[12] >> 4, bbg = v->reg[12] & 15u;
+    if (!tp) {                          // colour 0 shows the backdrop
+        if (!fg) fg = bd;
+        if (!bfg) bfg = bd;
+        if (!bbg) bbg = bd;
+    }
+    uint8_t norm[4], blink[4];
+    pair_table(norm, fg, bg);
+    pair_table(blink, bfg, bbg);
+
     uint32_t idx = (line >> 3) * 80u;
     uint32_t r = line & 7;
-    memset(px, (int)bg, 16);
-    memset(px + 496, (int)bg, 16);
-    uint8_t *p = px + 16;
-    for (uint32_t col = 0; col < 80; ++col, ++idx, p += 6) {
-        uint32_t c = vram(nt + idx);
-        uint32_t bits = vram(pg | (c << 3) | r);
-        uint32_t f = fg, b = bg;
-        if (blink_on && (vram(ct + (idx >> 3)) & (0x80u >> (idx & 7)))) {
-            f = bfg;
-            b = bbg;
-        }
-        for (int i = 0; i < 6; ++i, bits <<= 1)
-            p[i] = (uint8_t)((bits & 0x80) ? f : b);
+    memset(pp, (int)norm[0], 8);
+    memset(pp + 248, (int)norm[0], 8);
+    uint8_t *p = pp + 8;
+    for (uint32_t col = 0; col < 80; ++col, ++idx, p += 3) {
+        uint32_t bits = vram(pg | ((uint32_t)vram(nt + idx) << 3) | r);
+        const uint8_t *t = norm;
+        if (blink_on && (vram(ct + (idx >> 3)) & (0x80u >> (idx & 7))))
+            t = blink;
+        p[0] = t[bits >> 6];
+        p[1] = t[(bits >> 4) & 3u];
+        p[2] = t[(bits >> 2) & 3u];
     }
 }
 
@@ -271,7 +287,7 @@ static inline uint32_t g67_line(const v9938_t *v, uint32_t line) {   // 256 B/li
 }
 
 // GRAPHIC4: 256 dots, 4 bits each
-static void render_g4(const v9938_t *v, uint32_t line, uint8_t *pix) {
+static void __not_in_flash_func(render_g4)(const v9938_t *v, uint32_t line, uint8_t *pix) {
     const uint8_t *s = &g_vram[g45_line(v, line)];
     for (uint32_t i = 0; i < 128; ++i) {
         uint32_t b = s[i];
@@ -281,7 +297,7 @@ static void render_g4(const v9938_t *v, uint32_t line, uint8_t *pix) {
 }
 
 // GRAPHIC5: 512 dots, 2 bits each -> pairs (even dot << 4 | odd dot)
-static void render_g5(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
+static void __not_in_flash_func(render_g5)(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
     const uint8_t *s = &g_vram[g45_line(v, line)];
     uint32_t r7 = v->reg[7];
     uint32_t be = tp ? 0 : (r7 >> 2) & 3u, bo = tp ? 0 : r7 & 3u;
@@ -294,7 +310,7 @@ static void render_g5(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
 }
 
 // GRAPHIC6: 512 dots, 4 bits each: a VRAM byte is already a pair
-static void render_g6(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
+static void __not_in_flash_func(render_g6)(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
     const uint8_t *s = &g_vram[g67_line(v, line)];
     if (tp) {
         memcpy(pp, s, 256);
@@ -312,7 +328,7 @@ static void render_g6(const v9938_t *v, uint32_t line, uint8_t *pp, bool tp) {
 }
 
 // GRAPHIC7: 256 dots of 8 bits (G2-G0 R2-R0 B1-B0)
-static void render_g7(const v9938_t *v, uint32_t line, uint8_t *pix, bool tp) {
+static void __not_in_flash_func(render_g7)(const v9938_t *v, uint32_t line, uint8_t *pix, bool tp) {
     const uint8_t *s = &g_vram[g67_line(v, line)];
     memcpy(pix, s, 256);
     if (!tp) {
@@ -347,7 +363,7 @@ static inline uint32_t sprite_bits(uint32_t spg, uint32_t pat, uint32_t row, boo
 #define SPRITE_END_Y1   208
 #define SPRITE_END_Y2   216
 
-static bool render_sprites1(const v9938_t *v, uint32_t line) {
+static bool __not_in_flash_func(render_sprites1)(const v9938_t *v, uint32_t line) {
     uint32_t sat = ((uint32_t)(v->reg[11] & 3) << 15) | ((uint32_t)v->reg[5] << 7);
     uint32_t spg = (uint32_t)(v->reg[6] & 0x3f) << 11;
     bool big = v->reg[1] & 0x02;        // SI: 16x16
@@ -410,7 +426,7 @@ static bool render_sprites1(const v9938_t *v, uint32_t line) {
 //           shown if there is no such sprite on the line. No collision.
 //   IC = 1: no collision for this line of the sprite.
 //   TP = 1: colour 0 dots are drawn (black) instead of see-through.
-static bool render_sprites2(const v9938_t *v, uint32_t line, bool tp) {
+static bool __not_in_flash_func(render_sprites2)(const v9938_t *v, uint32_t line, bool tp) {
     uint32_t sat = ((uint32_t)(v->reg[11] & 3) << 15) | ((uint32_t)(v->reg[5] & 0xfc) << 7);
     uint32_t sct = sat - 0x200u;
     uint32_t spg = (uint32_t)(v->reg[6] & 0x3f) << 11;
@@ -482,7 +498,7 @@ static bool render_sprites2(const v9938_t *v, uint32_t line, bool tp) {
 }
 
 // Sprite colours in GRAPHIC7 are fixed (not the palette): G, R, B 0-7
-static const uint8_t g7_sprite_grb[16][3] = {
+static uint8_t g7_sprite_grb[16][3] = {          // in RAM: read per dot
     {0, 0, 0}, {0, 0, 2}, {0, 3, 0}, {0, 3, 2},
     {3, 0, 0}, {3, 0, 2}, {3, 3, 0}, {3, 3, 2},
     {4, 7, 2}, {0, 0, 7}, {0, 7, 0}, {0, 7, 7},
@@ -497,8 +513,6 @@ static inline uint8_t g7_sprite(uint32_t c) {
 // --------------------------------------------------------------------------
 // One display line
 // --------------------------------------------------------------------------
-static uint8_t px512[512];
-
 uint32_t __not_in_flash_func(v9938_render_line)(uint32_t y, uint8_t *pix) {
     const v9938_t *v = &g_v9938;
     uint32_t mode = screen_mode(v);
@@ -540,15 +554,7 @@ uint32_t __not_in_flash_func(v9938_render_line)(uint32_t y, uint8_t *pix) {
         sp = !spd && render_sprites2(v, line, tp);
         break;
     case MODE_T2:
-        render_t2(v, line, px512);
-        if (!tp) {
-            uint8_t bd = v->reg[7] & 15u;
-            for (uint32_t x = 0; x < 512; ++x)
-                if (!px512[x])
-                    px512[x] = bd;
-        }
-        for (uint32_t i = 0; i < 256; ++i)
-            pix[i] = (uint8_t)((px512[2 * i] << 4) | px512[2 * i + 1]);
+        render_t2(v, line, pix, tp);
         return fmt;
     case MODE_G5:
         render_g5(v, line, pix, tp);
