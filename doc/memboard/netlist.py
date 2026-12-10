@@ -56,7 +56,7 @@ PARTS = {
 ICS = [r for r in PARTS if r.startswith("U")]
 for i, r in enumerate(ICS, 1):                      # one 0.1uF per IC
     PARTS["C%d" % i] = ("Device", "C", "0.1u",
-                        "Capacitor_THT:C_Disc_D5.0mm_W2.5mm_P5.00mm")
+                        "Capacitor_THT:C_Disc_D3.0mm_W2.0mm_P2.50mm")
 PARTS["C%d" % (len(ICS) + 1)] = ("Device", "C_Polarized", "10u",
                                  "Capacitor_THT:CP_Radial_D5.0mm_P2.00mm")
 for i in range(1, 5):
