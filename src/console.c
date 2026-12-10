@@ -265,9 +265,11 @@ static bool report_step(void) {
             p += sprintf(p, "V9938 R32-R46:");
             for (int i = 32; i < 47; ++i)
                 p += sprintf(p, " %02X", v->reg[i]);
-            sprintf(p, "  FIFO:%u S7:%02X/%02X\r\n",
+            sprintf(p, "  FIFO:%u S7:%02X/%02X  page lines even/R#2:%lu/%lu\r\n",
                     (unsigned)(uint8_t)(V9938_REQ_HEAD(q) - v->fifo_tail),
-                    V9938_REQ_S7(q), v->s7_ack);
+                    V9938_REQ_S7(q), v->s7_ack,
+                    (unsigned long)g_page_lines[0], (unsigned long)g_page_lines[1]);
+            g_page_lines[0] = g_page_lines[1] = 0;
             break;
         }
         default: {

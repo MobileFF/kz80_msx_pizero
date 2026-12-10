@@ -305,7 +305,12 @@ static void __not_in_flash_func(render_t2)(const v9938_t *v, uint32_t line, uint
 // Bitmap modes: address of a byte in display line `line`. R#2 selects the
 // page; its low bits mask the line number like the table masks of
 // GRAPHIC2 (the BIOS sets them all to 1).
+// Lines drawn from an even / odd page (console s: shows that EO and
+// R#13 really switch the picture)
+volatile uint32_t g_page_lines[2];
+
 static inline uint32_t page_r2(const v9938_t *v) {
+    g_page_lines[even_page ? 0 : 1]++;
     return v->reg[2] & (even_page ? ~0x20u : ~0u);
 }
 

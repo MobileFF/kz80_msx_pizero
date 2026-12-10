@@ -346,6 +346,8 @@ void v9938_cmd_reset(void);
 // Longest time spent on one display line, in us (video.c; the console
 // shows it and clears it). One line must take less than about 60us.
 extern volatile uint32_t g_line_us_max;
+// GRAPHIC4-7 lines drawn with the even page forced / as R#2 says (console)
+extern volatile uint32_t g_page_lines[2];
 
 // Flag updates for display line y, after it was drawn: line interrupt
 // (R#19) and, after the last line, the vertical interrupt. Updates INT.
