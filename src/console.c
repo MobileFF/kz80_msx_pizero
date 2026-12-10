@@ -15,6 +15,7 @@
  *   c      clear counters
  *   T / t  stage 6/7: load the mapper test at C000h / show its result
  *   V      stage 6/7: load the VDP display test at C000h (tools/gen_vdp_test.py)
+ *   P      stage 7: load the V9938 feature test at C000h (tools/gen_v9938_test.py)
  *
  * SPDX-License-Identifier: MIT
  */
@@ -89,6 +90,9 @@ static const char *const help_text[] = {
     "  T: load mapper test at C000h (MSX: DEFUSR=&HC000:A=USR(0))  t: result\r\n",
     "  V: load VDP display test at C000h (MSX: DEFUSR=&HC000:A=USR(0))\r\n",
 #endif
+#if KZ80_V9938
+    "  P: load V9938 feature test at C000h (palette, scroll, 212 lines)\r\n",
+#endif
 };
 
 #if KZ80_MSX2_MEM
@@ -105,6 +109,9 @@ static const uint8_t mapper_test[] = {
     0xFE,0x08,0x20,0xEB,0x3E,0x01,0xD3,0xFE,0x79,0x32,0xF0,0xC0,0xFB,0xC9,
 };
 #include "vdp_test.h"
+#if KZ80_V9938
+#include "v9938_test.h"
+#endif
 
 #define TEST_RESULT     0x00f0u         // C0F0h, offset in page 3
 #define TEST_NOT_RUN    0xeeu
@@ -136,6 +143,16 @@ static void vdp_test_load(void) {
                "MSX: DEFUSR=&HC000:A=USR(0)  (a key moves to the next screen)\r\n",
                (unsigned)sizeof vdp_test);
 }
+
+#if KZ80_V9938
+static void v9938_test_load(void) {
+    if (!load_c000(v9938_test, sizeof v9938_test))
+        return;
+    con_printf("\r\nV9938 test loaded at C000h (%u bytes)\r\n"
+               "MSX: DEFUSR=&HC000:A=USR(0)  (each step waits for a key)\r\n",
+               (unsigned)sizeof v9938_test);
+}
+#endif
 
 static void mapper_test_result(void) {
     const uint8_t *p = g_slot3.rd[3];
@@ -309,6 +326,9 @@ static void command(int c) {
     case 'T': mapper_test_load(); break;
     case 't': mapper_test_result(); break;
     case 'V': vdp_test_load(); break;
+#endif
+#if KZ80_V9938
+    case 'P': v9938_test_load(); break;
 #endif
     case 'c':
         for (int i = 0; i < 8; ++i)
