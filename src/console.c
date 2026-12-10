@@ -17,6 +17,7 @@
  *   V      stage 6/7: load the VDP display test at C000h (tools/gen_vdp_test.py)
  *   P      stage 7: load the V9938 feature test at C000h (tools/gen_v9938_test.py)
  *   M      stage 7 + MSX2 ROMs: load the MSX2 screen test (tools/gen_msx2_test.py)
+ *   D      stage 7: print the MSX text screen (SCREEN 0 / 1)
  *   B      stage 6/7: type text into the MSX: what follows goes into the
  *          BIOS keyboard buffer as if typed (LF or CR = RETURN), until
  *          Ctrl-Z. tools/send_basic.py sends a BASIC program this way.
@@ -80,7 +81,7 @@ static const char *ev_name(uint32_t ev) {
 }
 
 // Long reports are printed one line per poll so we never hold core1.
-enum { REP_NONE, REP_HELP, REP_STATUS, REP_GPIO };
+enum { REP_NONE, REP_HELP, REP_STATUS, REP_GPIO, REP_SCREEN };
 #define STATUS_LINES (KZ80_V9938 ? 7 : KZ80_MSX2_MEM ? 5 : 3)
 static int report, report_line;
 
@@ -98,6 +99,7 @@ static const char *const help_text[] = {
 #if KZ80_V9938
     "  P: load V9938 feature test at C000h (palette, scroll, 212 lines)\r\n",
     "  M: load MSX2 screen test at C000h (SCREEN 4-8, WIDTH 80; MSX2 BIOS)\r\n",
+    "  D: show the MSX text screen (SCREEN 0/1) here\r\n",
 #endif
 };
 
@@ -308,6 +310,45 @@ static bool report_step(void) {
         report = REP_NONE;
         return true;
     }
+#if KZ80_V9938
+    case REP_SCREEN: {
+        // Text screen (SCREEN 0 / 1): the pattern name table as ASCII
+        const v9938_t *v = &g_v9938;
+        uint32_t m = ((v->reg[0] & 0x0e) << 1) | ((v->reg[1] & 0x08) >> 2) |
+                     ((v->reg[1] & 0x10) >> 4);     // M5..M1 as in v9938.c
+        uint32_t base, w, rows = 24;
+        if (m == 0x09) {                        // TEXT2
+            base = ((uint32_t)v->reg[2] & 0x7cu) << 10;
+            w = 80;
+            if (v->reg[9] & 0x80)
+                rows = 27;
+        } else if (m == 0x01) {                 // TEXT1
+            base = (uint32_t)v->reg[2] << 10;
+            w = 40;
+        } else if (m == 0x00) {                 // GRAPHIC1
+            base = (uint32_t)v->reg[2] << 10;
+            w = 32;
+        } else {
+            con_puts("\r\nnot a text screen (SCREEN 0 or 1)\r\n");
+            report = REP_NONE;
+            return true;
+        }
+        char *p = buf;
+        if (report_line == 0)
+            *p++ = '\r', *p++ = '\n';
+        *p++ = '|';
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t c = g_vram[(base + report_line * w + x) & V9938_VRAM_MASK];
+            *p++ = (c >= 0x20 && c < 0x7f) ? (char)c : '.';
+        }
+        *p++ = '|'; *p++ = '\r'; *p++ = '\n'; *p = 0;
+        if (!con_puts(buf))
+            return false;
+        if (++report_line == (int)rows)
+            report = REP_NONE;
+        return true;
+    }
+#endif
     default:
         return true;
     }
@@ -430,6 +471,9 @@ static void command(int c) {
     case 'h': case '?': start_report(REP_HELP); break;
     case 's': start_report(REP_STATUS); break;
     case 'g': start_report(REP_GPIO); break;
+#if KZ80_V9938
+    case 'D': start_report(REP_SCREEN); break;
+#endif
     case 'l':
         g_state.log_mode = (g_state.log_mode + 1) % 3;
         con_printf("\r\nlog: %s\r\n", g_state.log_mode == LOG_OFF ? "off" :
