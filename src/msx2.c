@@ -10,7 +10,7 @@
 #include "msx2.h"
 
 slot3_t g_slot3;
-uint8_t g_mapper_ram[KZ80_MAPPER_KB * 1024];
+uint8_t g_mapper_ram[KZ80_MAPPER_KB * 1024] __attribute__((aligned(4)));   // console B: halfword stores
 rtc_t g_rtc;
 
 // --------------------------------------------------------------------------

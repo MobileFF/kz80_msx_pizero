@@ -17,6 +17,9 @@
  *   V      stage 6/7: load the VDP display test at C000h (tools/gen_vdp_test.py)
  *   P      stage 7: load the V9938 feature test at C000h (tools/gen_v9938_test.py)
  *   M      stage 7 + MSX2 ROMs: load the MSX2 screen test (tools/gen_msx2_test.py)
+ *   B      stage 6/7: type text into the MSX: what follows goes into the
+ *          BIOS keyboard buffer as if typed (LF or CR = RETURN), until
+ *          Ctrl-Z. tools/send_basic.py sends a BASIC program this way.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -90,6 +93,7 @@ static const char *const help_text[] = {
 #if KZ80_MSX2_MEM
     "  T: load mapper test at C000h (MSX: DEFUSR=&HC000:A=USR(0))  t: result\r\n",
     "  V: load VDP display test at C000h (MSX: DEFUSR=&HC000:A=USR(0))\r\n",
+    "  B: type text into the MSX (BASIC program etc.), end with Ctrl-Z\r\n",
 #endif
 #if KZ80_V9938
     "  P: load V9938 feature test at C000h (palette, scroll, 212 lines)\r\n",
@@ -302,6 +306,88 @@ static void start_report(int r) {
     report_line = 0;
 }
 
+#if KZ80_MSX2_MEM
+// --------------------------------------------------------------------------
+// B: typing text into the MSX through the BIOS keyboard buffer
+// --------------------------------------------------------------------------
+// The buffer is FBF0h-FC17h (40 bytes) in page 3 RAM. The keyboard
+// interrupt adds at PUTPNT, CHGET takes at GETPNT. We add like the
+// keyboard interrupt does: the byte first, then PUTPNT in one halfword
+// store. The BIOS test for "a key is waiting" compares only the low bytes
+// of the two pointers, so it never sees a half-written PUTPNT. Text is
+// only taken from USB while the buffer has room, so USB flow control
+// paces the sender. Do not type on the MSX keyboard meanwhile.
+#define KEY_PUTPNT  (0xf3f8u - 0xc000u)         // offsets in page 3
+#define KEY_GETPNT  (0xf3fau - 0xc000u)
+#define KEY_BUF     0xfbf0u
+#define KEY_BUF_END 0xfc18u
+#define KEY_MAX     30                          // leave room for real keys
+
+static bool typing;
+static bool typing_cr;                          // last byte was CR (CR LF = one RETURN)
+static uint32_t typed, typed_drop;
+
+static void typing_start(void) {
+    typing = true;
+    typing_cr = false;
+    typed = typed_drop = 0;
+    con_puts("\r\ntyping into the MSX: send the text, end with Ctrl-Z\r\n");
+}
+
+static void typing_end(const char *why) {
+    typing = false;
+    con_printf("\r\n%s: %lu characters typed, %lu dropped (not ASCII)\r\n",
+               why, (unsigned long)typed, (unsigned long)typed_drop);
+}
+
+static void typing_poll(void) {
+    uint8_t *p = g_slot3.wr[3];                 // RAM at C000h-FFFFh
+    if (!g_state.ram_en || !p) {
+        typing_end("page 3 is not slot 3-0 RAM");
+        return;
+    }
+    for (;;) {
+        uint8_t c;
+        if (!tud_cdc_peek(&c))
+            return;
+        if (c == 0x1a) {                        // Ctrl-Z: done
+            (void)tud_cdc_read_char();
+            typing_end("end of text");
+            return;
+        }
+        uint32_t put = *(volatile uint16_t *)(p + KEY_PUTPNT);
+        uint32_t get = *(volatile uint16_t *)(p + KEY_GETPNT);
+        if (put < KEY_BUF || put >= KEY_BUF_END || get < KEY_BUF || get >= KEY_BUF_END) {
+            typing_end("keyboard buffer pointers not set (BIOS not running?)");
+            return;
+        }
+        uint32_t used = (put + 40u - get) % 40u;
+        if (used >= KEY_MAX)
+            return;                             // the MSX has not read them yet
+        (void)tud_cdc_read_char();
+
+        bool cr = typing_cr;
+        typing_cr = c == '\r';
+        if (c == '\n') {
+            if (cr)
+                continue;                       // CR LF
+            c = '\r';
+        } else if (c == '\t') {
+            c = ' ';
+        } else if (c != '\r' && (c < 0x20 || c >= 0x7f)) {
+            typed_drop++;
+            continue;
+        }
+        p[put - 0xc000u] = c;
+        if (++put == KEY_BUF_END)
+            put = KEY_BUF;
+        __dmb();
+        *(volatile uint16_t *)(p + KEY_PUTPNT) = (uint16_t)put;
+        typed++;
+    }
+}
+#endif
+
 static void command(int c) {
     switch (c) {
     case 'h': case '?': start_report(REP_HELP); break;
@@ -341,6 +427,7 @@ static void command(int c) {
     case 'T': mapper_test_load(); break;
     case 't': mapper_test_result(); break;
     case 'V': vdp_test_load(); break;
+    case 'B': typing_start(); break;
 #endif
 #if KZ80_V9938
     case 'P': v9938_test_load(); break;
@@ -373,6 +460,11 @@ void console_poll(void) {
         return;
     }
 
+#if KZ80_MSX2_MEM
+    if (typing) {
+        typing_poll();
+    } else
+#endif
     if (tud_cdc_available()) {
         int c = tud_cdc_read_char();
         if (c >= 0 && time_us_32() - connect_us >= CONNECT_QUIET_US)
