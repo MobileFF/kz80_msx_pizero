@@ -4,7 +4,7 @@
  * Clean-room implementation, written from the command descriptions of the
  * MSX2 Technical Handbook (chapter 4) only.
  *
- * core0 only moves counters (R#44 / R#46 writes, S#7 reads); core1 runs
+ * core0 only moves counters and queues R#44 writes (v9938.h); core1 runs
  * the command here, a few dozen dots at a time, while it waits for a free
  * line buffer. Commands therefore run in the background as on the chip,
  * at a different speed.
@@ -52,7 +52,9 @@ typedef struct {
     uint32_t bpl;               // bytes per line: 128 or 256
     uint32_t ymask;             // 1023 or 511
     int32_t width;              // units per line (dots, or bytes for H*)
-    bool first;                 // HMMC/LMMC/LMCM: first unit needs no handshake
+    bool first;                 // HMMC/LMMC: first byte is the one before R#46
+                                //   LMCM: first colour needs no S#7 read
+    uint8_t tail;               // HMMC/LMMC: next FIFO entry (v9938.h)
 
     // block walk (units)
     int32_t sx0, dx0, x, xs;    // row start (dest, src), current
@@ -189,10 +191,31 @@ static inline bool block_next(void) {
     return true;
 }
 
-static void start(uint32_t seq) {
+// HMMC / LMMC: the next byte from the CPU, false if none yet
+static inline bool next_data(uint32_t *d) {
+    v9938_t *v = &g_v9938;
+    if (c.first) {
+        c.first = false;
+        *d = v->fifo[(uint8_t)(c.tail - 1u) & V9938_FIFO_MASK];
+        return true;
+    }
+    if (V9938_REQ_HEAD(v->req) == c.tail)
+        return false;
+    __sync_synchronize();                               // HEAD before the byte
+    *d = v->fifo[c.tail & V9938_FIFO_MASK];
+    c.tail++;
+    v->fifo_tail = c.tail;
+    return true;
+}
+
+static void start(uint32_t q) {
     v9938_t *v = &g_v9938;
     uint32_t cmr = v->reg[46];
-    c.seq = (uint8_t)seq;
+    c.seq = V9938_REQ_CMD(q);
+    c.tail = V9938_REQ_AT(q);                           // bytes after R#46
+    v->fifo_tail = c.tail;
+    if ((cmr >> 4) != CMD_LMCM)
+        v->s7_ack = V9938_REQ_S7(q);                    // TR = 1
     c.cmd = (uint8_t)(cmr >> 4);
     c.op = (uint8_t)(cmr & 15u);
     c.arg = v->reg[45];
@@ -270,26 +293,30 @@ void __not_in_flash_func(v9938_cmd_reset)(void) {
     c.busy = false;
     uint32_t q = v->req;
     v->cmd_end = V9938_REQ_CMD(q);
-    v->tr_ack = V9938_REQ_TR(q);
+    v->fifo_tail = V9938_REQ_HEAD(q);
+    v->s7_ack = V9938_REQ_S7(q);
     v->bd = 0;
 }
 
 void __not_in_flash_func(v9938_cmd_step)(void) {
     v9938_t *v = &g_v9938;
 
-    uint32_t q = v->req;                                // one snapshot of both counters
+    uint32_t q = v->req;                                // one snapshot of all counters
     if (V9938_REQ_CMD(q) != (c.busy ? c.seq : v->cmd_end)) {
-        // A new R#46 write (also stops the running command). The first
-        // byte of HMMC / LMMC is already in R#44: c.first takes it.
+        // A new R#46 write (also stops the running command)
         c.busy = false;
-        start(V9938_REQ_CMD(q));
+        start(q);
         if (!c.busy)
             return;
-    }
-    if (!c.busy) {
-        v->tr_ack = V9938_REQ_TR(q);                    // idle: TR = 1
+    } else if (!c.busy) {
+        v->fifo_tail = V9938_REQ_HEAD(q);               // idle: TR = 1
+        v->s7_ack = V9938_REQ_S7(q);
         return;
     }
+    if (c.cmd != CMD_HMMC && c.cmd != CMD_LMMC)
+        v->fifo_tail = V9938_REQ_HEAD(q);               // R#44 writes are no data
+    if (c.cmd != CMD_LMCM)
+        v->s7_ack = V9938_REQ_S7(q);
 
     for (uint32_t n = 0; n < STEP_UNITS; ++n) {
         switch (c.cmd) {
@@ -349,25 +376,23 @@ void __not_in_flash_func(v9938_cmd_step)(void) {
             break;
 
         case CMD_LMMC: {
-            uint8_t r = V9938_REQ_TR(v->req);
-            if (!c.first && r == v->tr_ack)
+            uint32_t d;
+            if (!next_data(&d))
                 return;                                 // wait for the CPU
-            c.first = false;
-            put_dot(c.x, c.dy, v->reg[44]);
-            v->tr_ack = r;
+            put_dot(c.x, c.dy, d);
             if (!block_next()) { finish_block(false, true); return; }
             break;
         }
 
         case CMD_LMCM: {
-            uint8_t r = V9938_REQ_TR(v->req);
-            if (!c.first && r == v->tr_ack)
-                return;                                 // wait for the CPU
+            uint8_t r = V9938_REQ_S7(v->req);
+            if (!c.first && r == v->s7_ack)
+                return;                                 // S#7 not read yet
             c.first = false;
             uint32_t d = get_dot(c.x, c.dy, c.arg & ARG_MXS);
             v->s7 = (uint8_t)d;
             v->reg[44] = (uint8_t)d;
-            v->tr_ack = r;
+            v->s7_ack = r;
             if (!block_next()) {
                 set_reg16(34, (uint32_t)c.dy & 1023u);  // SY (walked as dy)
                 set_reg16(42, (c.ny - c.rows) & 1023u);
@@ -393,13 +418,11 @@ void __not_in_flash_func(v9938_cmd_step)(void) {
         }
 
         case CMD_HMMC: {
-            uint8_t r = V9938_REQ_TR(v->req);
-            if (!c.first && r == v->tr_ack)
+            uint32_t d;
+            if (!next_data(&d))
                 return;                                 // wait for the CPU
-            c.first = false;
             if (!(c.arg & ARG_MXD))
-                g_vram[byte_addr(c.x, c.dy)] = v->reg[44];
-            v->tr_ack = r;
+                g_vram[byte_addr(c.x, c.dy)] = (uint8_t)d;
             if (!block_next()) { finish_block(false, true); return; }
             break;
         }

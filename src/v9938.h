@@ -81,13 +81,24 @@ typedef struct {
     volatile bool reset_req;            // core1 resets the VDP at the next line
 
     // VDP commands (v9938_cmd.c). Each counter has one writer, so the
-    // cores need no lock. Both request counters are in one halfword, so
-    // core1 sees an R#46 write (which moves both) in one read:
-    //   CE = REQ_CMD(req) != cmd_end, TR = REQ_TR(req) == tr_ack
-    volatile uint16_t req;              // core0: bits 7-0: R#46 writes,
-                                        //   bits 15-8: R#44 / R#46 writes, S#7 reads
-    volatile uint8_t cmd_end;           // core1: REQ_CMD of the last command done
-    volatile uint8_t tr_ack;            // core1: the CPU's byte was taken / S#7 is loaded
+    // cores need no lock. core0's counters are in one word, so core1 sees
+    // an R#46 write (which moves several) in one read:
+    //   bits  7-0  CMD   R#46 writes
+    //   bits 15-8  HEAD  R#44 writes: fifo[HEAD & 63] is the next free entry
+    //   bits 23-16 AT    HEAD at the last R#46 write (HMMC / LMMC data
+    //                    starts at fifo[AT - 1], the byte written before R#46)
+    //   bits 31-24 S7    S#7 reads and R#46 writes
+    // CE = CMD != cmd_end
+    // TR = S7 == s7_ack (LMCM: a colour is waiting in S#7)
+    //      and HEAD - fifo_tail < V9938_FIFO_TR (room for more data)
+    // Every R#44 write goes into the FIFO, so a CPU that writes HMMC /
+    // LMMC data without waiting for TR loses nothing while core1 is busy
+    // drawing a line.
+    volatile uint32_t req;
+    uint8_t fifo[64];                   // core0 writes, core1 reads
+    volatile uint8_t fifo_tail;         // core1: next FIFO entry to take
+    volatile uint8_t cmd_end;           // core1: CMD of the last command done
+    volatile uint8_t s7_ack;            // core1: S7 value when S#7 was last loaded
     volatile uint8_t s7;                // core1: colour for POINT / LMCM
     volatile uint8_t bd;                // core1: SRCH found the colour (S#2 BD)
     volatile uint16_t bx;               // core1: SRCH X (S#8, S#9)
@@ -95,7 +106,11 @@ typedef struct {
 } v9938_t;
 
 #define V9938_REQ_CMD(r)    ((uint8_t)(r))
-#define V9938_REQ_TR(r)     ((uint8_t)((r) >> 8))
+#define V9938_REQ_HEAD(r)   ((uint8_t)((r) >> 8))
+#define V9938_REQ_AT(r)     ((uint8_t)((r) >> 16))
+#define V9938_REQ_S7(r)     ((uint8_t)((r) >> 24))
+#define V9938_FIFO_MASK     63u
+#define V9938_FIFO_TR       32u         // TR = 0 from this many bytes waiting
 
 extern v9938_t g_v9938;
 extern uint8_t g_vram[V9938_VRAM_SIZE];
@@ -141,12 +156,18 @@ V9938_INLINE void v9938_reg_write(uint32_t r, uint32_t d) {
     case 16:
         v->pal_latched = false;         // palette write starts over
         break;
-    case 44:                            // CLR: a byte for HMMC / LMMC
-        v->req = (uint16_t)(v->req + 0x100u);
+    case 44: {                          // CLR: also a byte for HMMC / LMMC
+        uint32_t q = v->req;
+        v->fifo[(q >> 8) & V9938_FIFO_MASK] = (uint8_t)d;
+        __sync_synchronize();           // the byte before the new HEAD (DMB)
+        v->req = (q & 0xffff00ffu) | ((q + 0x100u) & 0xff00u);
         break;
+    }
     case 46: {                          // CMR: start a command (CE = 1, TR = 0)
         uint32_t q = v->req;
-        v->req = (uint16_t)(((q + 0x100u) & 0xff00u) | ((q + 1u) & 0xffu));
+        uint32_t head = (q >> 8) & 0xffu;
+        v->req = ((q + 1u) & 0xffu) | (head << 8) | (head << 16) |
+                 ((q + 0x01000000u) & 0xff000000u);
         break;
     }
     default:
@@ -242,7 +263,9 @@ V9938_INLINE uint32_t v9938_read_status(bool hr) {
     case 2:                             // TR VR HR BD 1 1 EO CE
     {
         uint32_t q = v->req;
-        d = (V9938_REQ_TR(q) == v->tr_ack ? 0x80u : 0) | (v->vblank ? 0x40u : 0) |
+        bool tr = V9938_REQ_S7(q) == v->s7_ack &&
+                  (uint8_t)(V9938_REQ_HEAD(q) - v->fifo_tail) < V9938_FIFO_TR;
+        d = (tr ? 0x80u : 0) | (v->vblank ? 0x40u : 0) |
             (hr ? 0x20u : 0) | (v->bd ? 0x10u : 0) | 0x0cu |
             (V9938_REQ_CMD(q) != v->cmd_end ? 0x01u : 0);
     }
@@ -255,7 +278,7 @@ V9938_INLINE uint32_t v9938_read_status(bool hr) {
         break;
     case 7:                             // colour (POINT, LMCM): LMCM goes on
         d = v->s7;
-        v->req = (uint16_t)(v->req + 0x100u);
+        v->req += 0x01000000u;
         break;
     case 8:                             // SRCH X
         d = v->bx & 0xffu;

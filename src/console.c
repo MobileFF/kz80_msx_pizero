@@ -81,7 +81,7 @@ static const char *ev_name(uint32_t ev) {
 
 // Long reports are printed one line per poll so we never hold core1.
 enum { REP_NONE, REP_HELP, REP_STATUS, REP_GPIO };
-#define STATUS_LINES (KZ80_V9938 ? 6 : KZ80_MSX2_MEM ? 5 : 3)
+#define STATUS_LINES (KZ80_V9938 ? 7 : KZ80_MSX2_MEM ? 5 : 3)
 static int report, report_line;
 
 static const char *const help_text[] = {
@@ -254,6 +254,18 @@ static bool report_step(void) {
                     (unsigned long)v->cmd_count, v->reg[46],
                     V9938_REQ_CMD(v->req) != v->cmd_end);
             g_line_us_max = 0;
+            break;
+        }
+        case 6: {
+            const v9938_t *v = &g_v9938;
+            char *p = buf;
+            uint32_t q = v->req;
+            p += sprintf(p, "V9938 R32-R46:");
+            for (int i = 32; i < 47; ++i)
+                p += sprintf(p, " %02X", v->reg[i]);
+            sprintf(p, "  FIFO:%u S7:%02X/%02X\r\n",
+                    (unsigned)(uint8_t)(V9938_REQ_HEAD(q) - v->fifo_tail),
+                    V9938_REQ_S7(q), v->s7_ack);
             break;
         }
         default: {
