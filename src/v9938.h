@@ -14,7 +14,9 @@
  *     sprite mode 1, 192/212 lines, vertical scroll (R#23), transparency
  *     (R#8 TP), vertical (IE0) and line (IE1, R#19) interrupts
  *   - stage 8: TEXT2 with blinking, GRAPHIC3-7 (SCREEN 4-8), sprite mode 2
- * Not yet: VDP commands (stage 9), horizontal adjust/scroll (R#18, R#26,
+ *   - stage 9: VDP commands (v9938_cmd.c), run by core1 while it waits
+ *     for a free line buffer
+ * Not yet: horizontal adjust/scroll (R#18, R#26,
  *   R#27), interlace and page flipping (R#9 IL/EO, R#13 in GRAPHIC4-7),
  *   the VRAM interleave of GRAPHIC6/7 (VRAM is kept as the CPU sees it in
  *   the current mode, so a picture only looks the same in the mode it was
@@ -77,7 +79,23 @@ typedef struct {
     volatile bool vblank;               // outside the display area (S#2 VR)
 
     volatile bool reset_req;            // core1 resets the VDP at the next line
+
+    // VDP commands (v9938_cmd.c). Each counter has one writer, so the
+    // cores need no lock. Both request counters are in one halfword, so
+    // core1 sees an R#46 write (which moves both) in one read:
+    //   CE = REQ_CMD(req) != cmd_end, TR = REQ_TR(req) == tr_ack
+    volatile uint16_t req;              // core0: bits 7-0: R#46 writes,
+                                        //   bits 15-8: R#44 / R#46 writes, S#7 reads
+    volatile uint8_t cmd_end;           // core1: REQ_CMD of the last command done
+    volatile uint8_t tr_ack;            // core1: the CPU's byte was taken / S#7 is loaded
+    volatile uint8_t s7;                // core1: colour for POINT / LMCM
+    volatile uint8_t bd;                // core1: SRCH found the colour (S#2 BD)
+    volatile uint16_t bx;               // core1: SRCH X (S#8, S#9)
+    volatile uint32_t cmd_count;        // core1: commands started (console)
 } v9938_t;
+
+#define V9938_REQ_CMD(r)    ((uint8_t)(r))
+#define V9938_REQ_TR(r)     ((uint8_t)((r) >> 8))
 
 extern v9938_t g_v9938;
 extern uint8_t g_vram[V9938_VRAM_SIZE];
@@ -123,6 +141,14 @@ V9938_INLINE void v9938_reg_write(uint32_t r, uint32_t d) {
     case 16:
         v->pal_latched = false;         // palette write starts over
         break;
+    case 44:                            // CLR: a byte for HMMC / LMMC
+        v->req = (uint16_t)(v->req + 0x100u);
+        break;
+    case 46: {                          // CMR: start a command (CE = 1, TR = 0)
+        uint32_t q = v->req;
+        v->req = (uint16_t)(((q + 0x100u) & 0xff00u) | ((q + 1u) & 0xffu));
+        break;
+    }
     default:
         break;
     }
@@ -213,9 +239,13 @@ V9938_INLINE uint32_t v9938_read_status(bool hr) {
         d = v->fh;                      // FL = LPS = 0, ID = 0 (V9938)
         v->fh = 0;
         break;
-    case 2:
-        // TR VR HR BD 1 1 EO CE; no VDP commands yet: TR = 1, CE = 0
-        d = 0x80u | (v->vblank ? 0x40u : 0) | (hr ? 0x20u : 0) | 0x0cu;
+    case 2:                             // TR VR HR BD 1 1 EO CE
+    {
+        uint32_t q = v->req;
+        d = (V9938_REQ_TR(q) == v->tr_ack ? 0x80u : 0) | (v->vblank ? 0x40u : 0) |
+            (hr ? 0x20u : 0) | (v->bd ? 0x10u : 0) | 0x0cu |
+            (V9938_REQ_CMD(q) != v->cmd_end ? 0x01u : 0);
+    }
         break;
     case 4:                             // collision X (high), unused bits 1
         d = 0xfeu;
@@ -223,10 +253,17 @@ V9938_INLINE uint32_t v9938_read_status(bool hr) {
     case 6:                             // collision Y (high)
         d = 0xfcu;
         break;
-    case 9:                             // border X (high)
-        d = 0xfeu;
+    case 7:                             // colour (POINT, LMCM): LMCM goes on
+        d = v->s7;
+        v->req = (uint16_t)(v->req + 0x100u);
         break;
-    default:                            // S#3, 5, 7, 8: 0
+    case 8:                             // SRCH X
+        d = v->bx & 0xffu;
+        break;
+    case 9:
+        d = 0xfeu | ((v->bx >> 8) & 1u);
+        break;
+    default:                            // S#3, 5: 0
         d = (v->reg[15] & 15u) <= 9 ? 0 : 0xffu;
         break;
     }
@@ -259,6 +296,12 @@ uint32_t v9938_render_line(uint32_t y, uint8_t *pix);
 
 // Once per frame: blink timer (R#13)
 void v9938_frame(void);
+
+// VDP commands (core1): run the current command for a short while (a few
+// us at most). Returns quickly when there is nothing to do.
+void v9938_cmd_step(void);
+// Drop any command (VDP reset; core1)
+void v9938_cmd_reset(void);
 
 // Longest time spent on one display line, in us (video.c; the console
 // shows it and clears it). One line must take less than about 60us.

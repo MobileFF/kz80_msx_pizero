@@ -280,8 +280,12 @@ void __not_in_flash_func(core1_main)(void) {
     uint ly = 0;
     for (;;) {
         uint32_t *buf;
-        while (!queue_try_remove_u32(&dvi0.q_tmds_free, &buf))
+        while (!queue_try_remove_u32(&dvi0.q_tmds_free, &buf)) {
             console_poll();
+#if KZ80_V9938
+            v9938_cmd_step();           // VDP commands use the spare time
+#endif
+        }
 
         render_line(buf, ly);
         queue_add_blocking_u32(&dvi0.q_tmds_valid, &buf);

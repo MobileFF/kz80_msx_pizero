@@ -83,6 +83,7 @@ add_executable(kz80_msx_pizero
     src/console.c
     src/msx2.c
     src/v9938.c
+    src/v9938_cmd.c
     src/usb_descriptors.c
     ${KZ80_ROM_ASM}
     ${VREMU}/vrEmuTms9918.c

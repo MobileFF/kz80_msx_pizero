@@ -39,6 +39,7 @@ void v9938_reset(void) {
         v->palette[i] = (uint16_t)((c[1] << 8) | (c[0] << 4) | c[2]);
     }
     v->pal_dirty = 0xffffu;
+    v9938_cmd_reset();
 
     uint32_t save = int_lock_acquire();
     v->s0 = 0;

@@ -243,9 +243,12 @@ static bool report_step(void) {
             p += sprintf(p, "V9938 R16-R23:");
             for (int i = 16; i < 24; ++i)
                 p += sprintf(p, " %02X", v->reg[i]);
-            sprintf(p, "  S0:%02X FH:%d  addr:%05lX  lines:%lu  line max:%luus\r\n",
+            sprintf(p, "  S0:%02X FH:%d  addr:%05lX  lines:%lu  line max:%luus"
+                    "  cmd:%lu CMR:%02X CE:%d\r\n",
                     v->s0, v->fh, (unsigned long)v->addr,
-                    (unsigned long)v9938_lines(), (unsigned long)g_line_us_max);
+                    (unsigned long)v9938_lines(), (unsigned long)g_line_us_max,
+                    (unsigned long)v->cmd_count, v->reg[46],
+                    V9938_REQ_CMD(v->req) != v->cmd_end);
             g_line_us_max = 0;
             break;
         }
