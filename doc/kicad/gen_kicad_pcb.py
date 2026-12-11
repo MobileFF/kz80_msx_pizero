@@ -128,20 +128,22 @@ def power_nets(nl):
 # ------------------------------------------------------------------ placement
 # board area: x 100..200, y 50..125 (mm), as KZ80-TMS9918A
 BX0, BY0, BX1, BY1 = 100.0, 50.0, 200.0, 125.0
+# J3 (PiZero) sits 25 mm above the lower edge (its box ends at y = 100), so a
+# PiZero plugged into it stays on the board. Nothing but tracks and text goes
+# in the area the PiZero covers (x ~119-182, y ~93-122): the ICs are in one
+# row between the resistor networks and J3, the jumpers and D1 at the lower
+# left, RN4 at the right.
 PLACE = {
     # ref: (x, y, angle)  -- footprint origin = pad 1
     "J1": (126.725, 62.625, 90),            # bus: same as KZ80-TMS9918A J2
-    "J3": (126.0, 119.5, 90),               # 40p IDC box header to the PiZero
+    "J3": (126.0, 96.25, 90),               # 40p box header to the PiZero (box: y 90.5-99.5)
     "J2": (197.0, 66.0, 0),                 # to MSXCTRG J3 (on the right, like MSXCTRG J3)
     "JP1": (109.5, 82.0, 0),                # INT jumper
-    "D1": (105.5, 109.0, 0),                # bus 5V -> PiZero (always fitted)
-    "JP2": (119.0, 109.0, 90),              # PiZero power: short = from bus, open = USB
-    "U3": (116.0, 101.0, 90),
-    "U1": (141.0, 101.0, 90),
-    "U2": (162.0, 101.0, 90),
-    "C3": (118.0, 88.5, 0),
-    "C1": (143.0, 88.5, 0),
-    "C2": (164.0, 88.5, 0),
+    "D1": (103.0, 104.5, 0),                # bus 5V -> PiZero (always fitted)
+    "JP2": (104.5, 110.5, 90),              # PiZero power: short = from bus, open = USB
+    "C3": (114.4, 87.0, 90), "U3": (118.5, 87.0, 90),
+    "C1": (137.9, 87.0, 90), "U1": (142.0, 87.0, 90),
+    "C2": (161.4, 87.0, 90), "U2": (165.5, 87.0, 90),
     "H1": (105.5, 54.5, 0), "H2": (194.5, 54.5, 0),
     "H3": (105.5, 120.5, 0), "H4": (194.5, 120.5, 0),
 }
@@ -150,21 +152,25 @@ PLACE.update({
     "RN1": (145.0, 68.0, 270),              # D0-D7  (under bus pins 9-16)
     "RN2": (168.0, 68.0, 270),              # A0-A7  (under bus pins 25-32)
     "RN3": (191.0, 68.0, 270),              # A8-A15 (under bus pins 33-40)
-    "RN4": (184.0, 86.0, 0),                # EV0-EV2 (next to U2), 5 elements unused
+    "RN4": (186.0, 92.5, 0),                # EV0-EV2 (right of J3), 5 elements unused
 })
 
 # reference text positions that differ from the footprint default
-REFPOS = {"JP2": (120.27, 106.6)}
+REFPOS = {"JP2": (111.0, 110.5),
+          # IC references in the body, capacitor references above the capacitors
+          "U3": (126.12, 83.19), "U1": (149.62, 83.19), "U2": (174.39, 83.19),
+          "C3": (114.4, 79.5), "C1": (137.9, 79.5), "C2": (161.4, 79.5)}
 
 # (text, x, y, size, justify)  -- justify: -1 left, 0 centre
 SILK = [
-    ("KZ80 MSX VDP+MEM for RP2350-PiZero  Rev4", 157.0, 105.5, 1.2, 0),
-    ("JP1: OPEN at stage 2 (TMS9918A board fitted)", 157.0, 108.0, 1.0, 0),
-    ("JP2 short: PiZero powered from bus (unplug USB)", 157.0, 110.0, 1.0, 0),
+    ("KZ80 MSX VDP+MEM for RP2350-PiZero  Rev4", 151.0, 104.0, 1.2, 0),
+    ("J3: RP2350-PiZero (it covers this area)", 151.0, 106.5, 1.0, 0),
+    ("JP1 open:", 100.8, 89.0, 0.8, -1),
+    ("stage 2 only", 100.8, 90.3, 0.8, -1),
+    ("JP2 short: PiZero", 100.8, 114.0, 0.8, -1),
+    ("from bus (no USB)", 100.8, 115.3, 0.8, -1),
     ("to MSXCTRG J3", 186.5, 79.0, 0.9, -1),
     ("1:SLT0# 3:SLT3#", 186.5, 80.7, 0.8, -1),
-    ("J3: to RP2350-PiZero", 181.0, 109.5, 0.8, -1),
-    ("(40p flat cable)", 181.0, 111.0, 0.8, -1),
 ]
 
 
