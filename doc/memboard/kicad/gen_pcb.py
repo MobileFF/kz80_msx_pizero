@@ -76,8 +76,10 @@ PLACE = {
     "JP2": (111.76, 57.15, 90),
     "J3": (102.87, 62.23, 90),
     "C16": (120.65, 55.88, 0),
-    "J2": (180.34, 61.6, 90),
+    "J2": (197.0, 60.0, 0),                 # to MSXCTRG J3: right edge, standing, as on the PiZero board
+    "C6": (114.3, 62.2, 0),                 # U6's capacitor, above it (row 1 makes room for J2)
 }
+OWN_PLACE = {"C6"}                          # capacitors not packed beside their IC
 
 # rows of ICs, top to bottom; each IC gets its capacitor C<n> on its left
 ROWS = [
@@ -89,6 +91,7 @@ ROWS = [
 STANDING = {"U15"}                          # rotated 0: pins along y
 MAIN_TOP, MAIN_BOTTOM = 64.6, 116.8         # below the bus connector, above the lower holes
 MAIN_LEFT, MAIN_RIGHT = 100.6, 199.4
+ROW_RIGHT = [195.0, MAIN_RIGHT, MAIN_RIGHT, MAIN_RIGHT]    # row 1 ends left of J2
 GAP = 0.3                                   # between courtyards in a row
 SNAP = 0.127
 
@@ -123,7 +126,8 @@ def plan(nl):
                 cols.append([(u, 0, courtyard(fp_of[u], 0)),
                              (cap_of[u], 0, courtyard(fp_of[cap_of[u]], 0))])
             else:
-                cols.append([(cap_of[u], 90, courtyard(fp_of[cap_of[u]], 90))])
+                if cap_of[u] not in OWN_PLACE:
+                    cols.append([(cap_of[u], 90, courtyard(fp_of[cap_of[u]], 90))])
                 cols.append([(u, 90, courtyard(fp_of[u], 90))])
         cw = [max(b[2] - b[0] for _, _, b in c) for c in cols]
         ch = [sum(b[3] - b[1] for _, _, b in c) + GAP * (len(c) - 1) for c in cols]
@@ -132,9 +136,9 @@ def plan(nl):
     assert spare >= 0, "rows do not fit: %.2f mm short" % -spare
     rgap = spare / (len(rows) - 1)
     y = MAIN_TOP
-    for cols, cw, width, height in rows:
-        assert width <= MAIN_RIGHT - MAIN_LEFT, ("row too wide", width)
-        x = MAIN_LEFT + (MAIN_RIGHT - MAIN_LEFT - width) / 2
+    for (cols, cw, width, height), right in zip(rows, ROW_RIGHT):
+        assert width <= right - MAIN_LEFT, ("row too wide", width)
+        x = MAIN_LEFT + (right - MAIN_LEFT - width) / 2
         for col, w in zip(cols, cw):
             x0 = snap_up(x - min(b[0] for _, _, b in col)) + min(b[0] for _, _, b in col)
             if len(col) == 1 and col[0][0].startswith("C"):     # capacitor beside an IC
@@ -165,7 +169,8 @@ B.SILK = [
     ("KZ80 MSX2 MEMORY  Rev1", 150.0, 119.2, 1.2, 0),
     ("MAIN ROM(0) SUB ROM(3-1) RAM 512K(3-0)", 150.0, 121.4, 1.0, 0),
     ("JP1 1-2:SUB 16K 2-3:32K  JP2 1-2:SET0 2-3:SET1", 150.0, 123.3, 0.9, 0),
-    ("J2:MSXCTRG J3", 178.5, 58.4, 0.9, -1),
+    ("J2: to MSXCTRG J3", 177.6, 60.6, 0.9, -1),
+    ("1:SLT0# 3:SLT3#", 177.6, 62.4, 0.8, -1),
     ("J3:3-2# 3-3# 5V G", 100.9, 59.9, 0.8, -1),
 ]
 
