@@ -52,6 +52,12 @@ void __not_in_flash_func(int_lock_release)(uint32_t save) {
 // Drive the INT pin from the VDP flags. The INT spinlock must be held.
 static inline __attribute__((always_inline)) void pin_update(void) {
 #if KZ80_V9938
+    // IE1 = 0 also drops a pending line interrupt. Hydlide 3 ends its line
+    // interrupt by clearing IE1 and never reads S#1; if FH stayed set, the
+    // next IE1 = 1 would interrupt at once instead of at line R#19.
+    // Done here, under the lock, so that core1 cannot set FH in between.
+    if (!(g_v9938.reg[0] & 0x10))
+        g_v9938.fh = 0;
     bool on = g_state.vdp_en && v9938_int_active();
 #else
     bool on = g_state.vdp_en &&
