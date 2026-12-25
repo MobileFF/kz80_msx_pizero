@@ -43,7 +43,7 @@ V9938 版（MSX2 用、段階7）は BIOS の ROM イメージを含むため、
 | core1 | VDP の描画と HDMI 出力、空き時間に USB シリアルのコンソール |
 
 配線と外付けロジックの詳細は **[doc/hardware.md](doc/hardware.md)**、部品表は **[doc/bom.md](doc/bom.md)** を参照してください。
-KiCad の回路図と PCB（KZ80-TMS9918A と同じ外形）は [doc/kicad/](doc/kicad/) にあります。PCB はまだ製造・実機確認をしていません（動作確認はユニバーサル基板での手配線です）。
+KiCad の回路図と PCB（KZ80-TMS9918A と同じ外形）は [doc/kicad/](doc/kicad/) にあります。PCB は製造して、実機で動作を確認済みです。MSX2 用のメモリ基板（[doc/memboard/](doc/memboard/)）は、まだ製造・実機確認をしていません。
 
 ## ビルド
 
