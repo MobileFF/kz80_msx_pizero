@@ -14,6 +14,18 @@ KZ80基板で組んだ偽MSX1（kuninet氏の [KZ80基板たちで偽MSX1](https
 > **状態: 正式版（段階3）は実機で動作確認済み**（KZ80-CPUB REV3、水晶 3.579545MHz、KZ80-MSXMEM 併用）。デバッグ用の段階5も BASIC の起動とリセットを確認しています。
 > 下記の「立ち上げ手順」に沿って段階的に確認してください。
 
+## ダウンロード（MSX1 用・TMS9918A 版）
+
+**[kz80_msx_pizero_stage3.uf2 をダウンロード](https://github.com/MobileFF/kz80_msx_pizero/raw/msx2/firmware/kz80_msx_pizero_stage3.uf2)**（正式版、ビルド不要）
+
+- KZ80-MSXMEM と組み合わせる **MSX1 構成用** です。PiZero 用の ROM イメージを用意する必要はありません（MSX の BIOS は KZ80-MSXMEM の ROM を使います）。
+- KZ80-CPUB の水晶は **3.579545MHz が必須** です（標準の 7.3728MHz では動きません）。
+- 書き込み方: RP2350-PiZero の Key1（BOOT）を押しながら USB-C（電源・書き込み側）を PC につなぎ、現れた USB ドライブに `.uf2` をコピーします。
+- 使うとき: **HDMI に画面が出てから、KZ80-CPUB のリセットを押してください。**
+- 配線は [doc/hardware.md](doc/hardware.md)、初めて組むときの確認の順番は下の「立ち上げ手順」を参照してください。
+
+V9938 版（MSX2 用、段階7）は BIOS の ROM イメージを含むため、配布していません。自分で用意した ROM で[ビルド](#ビルド)してください（[doc/msx2.md](doc/msx2.md)）。
+
 ## 構成
 
 ```
