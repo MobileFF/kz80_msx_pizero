@@ -4,7 +4,17 @@
 
 KZ80基板で組んだ偽MSX1（kuninet氏の [KZ80基板たちで偽MSX1](https://kuninet.org/2024/04/28/kz80%E5%9F%BA%E6%9D%BF%E3%81%9F%E3%81%A1%E3%81%A7%E5%81%BDmsx1/)）の
 **VDPボード（KZ80-TMS9918A）** を Waveshare **RP2350-PiZero** で置き換え、HDMI モニタに映すためのファームウェアです。
-メモリは KZ80 の **KZ80-MSXMEM をそのまま使います**（正式版 = 段階3）。
+
+**MSX1 用と MSX2 用の両方があります**（同じソースで、ビルド時の「段階」で切り替えます）。
+
+| | MSX1 用（正式版 = 段階3） | MSX2 用（開発中 = 段階7） |
+|---|---|---|
+| VDP | TMS9918A | V9938（SCREEN 0〜8、VDP コマンド） |
+| メモリ | KZ80-MSXMEM をそのまま使う | PiZero が出す（KZ80-MSXMEM は外す。専用のメモリ基板を設計中） |
+| 状態 | 実機で動作確認済み | MSX2 の BIOS と BASIC の起動、ゲーム（ハイドライド3）を実機で確認済み |
+| ファームウェア | [ダウンロード](#ダウンロードmsx1-用tms9918a-版)できる | 自分で用意した ROM で[ビルド](#ビルド)する |
+
+以下の説明は、断りがなければ MSX1 用（段階3）のものです。MSX2 用は [doc/msx2.md](doc/msx2.md) を参照してください。
 
 - TMS9918A を [vrEmuTms9918](https://github.com/visrealm/vrEmuTms9918) でエミュレートし、基板内蔵の mini-HDMI から 640×480@60Hz で出力（[PicoDVI](https://github.com/Wren6991/PicoDVI) の libdvi、PIO+DMA）
 - デバッグ用の選択肢として、スロット0の ROM 32KB とスロット3の RAM 64KB を内蔵 SRAM で応答させることもできます（段階4・5。KZ80-MSXMEM の代わり）
@@ -16,7 +26,7 @@ KZ80基板で組んだ偽MSX1（kuninet氏の [KZ80基板たちで偽MSX1](https
 
 ## ダウンロード（MSX1 用・TMS9918A 版）
 
-**[kz80_msx_pizero_stage3.uf2 をダウンロード](https://github.com/MobileFF/kz80_msx_pizero/raw/msx2/firmware/kz80_msx_pizero_stage3.uf2)**（正式版、ビルド不要）
+**[kz80_msx_pizero_stage3.uf2 をダウンロード](https://github.com/MobileFF/kz80_msx_pizero/raw/main/firmware/kz80_msx_pizero_stage3.uf2)**（正式版、ビルド不要）
 
 - KZ80-MSXMEM と組み合わせる **MSX1 構成用** です。PiZero 用の ROM イメージを用意する必要はありません（MSX の BIOS は KZ80-MSXMEM の ROM を使います）。
 - KZ80-CPUB の水晶は **3.579545MHz が必須** です（標準の 7.3728MHz では動きません）。
@@ -87,7 +97,7 @@ ROM や RAM を PiZero から出すと、MSXMEM 側の故障の切り分けや�
 | 4 | stage4 | MSXMEM の 28C256 | ROM を PiZero から出す |
 | 5 | stage5 | KZ80-MSXMEM | ROM と RAM を PiZero から出す |
 | 6 | stage6 | KZ80-MSXMEM | MSX2 のメモリ配置（スロット3の拡張、マッパー、時計 IC）を PiZero から出す。**開発中**（MSX1 の BIOS で動作確認済み）。[doc/msx2.md](doc/msx2.md) 参照 |
-| 7 | stage7 | KZ80-MSXMEM | 段階6 の VDP を V9938（クリーンルーム実装）に置き換える。今は SCREEN 0〜3 相当まで。**開発中・実機未確認**。[doc/msx2.md](doc/msx2.md) 参照 |
+| 7 | stage7 | KZ80-MSXMEM | 段階6 の VDP を V9938（クリーンルーム実装）に置き換える。SCREEN 0〜8 と VDP コマンドに対応。**開発中**（MSX2 の BIOS で動作確認済み）。[doc/msx2.md](doc/msx2.md) 参照 |
 
 - コンソールの `R`/`r`、`A`/`a` でも切り替えられますが、**切り替えるのは対応するチップや基板を外しているときだけ**にしてください。
 
